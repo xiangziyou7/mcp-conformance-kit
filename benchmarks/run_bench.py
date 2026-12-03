@@ -1,4 +1,4 @@
-"""Run the installed release benchmark through its CLI entry point."""
+"""Run all ten v1.0.0 release scenarios through the installed CLI entry point."""
 
 import sys
 

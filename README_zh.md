@@ -1,4 +1,4 @@
-# mcp-conformance-kit v0.2.0
+# mcp-conformance-kit v1.0.0
 
 [English](README.md)
 
@@ -28,11 +28,13 @@ mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --defect 
 | --- | --- |
 | `mck verify-stdio --cmd PROGRAM ARG... --json` | 输出规范化的 JSON 检查结果、失败数与摘要 |
 | `mck verify-transcript --input session.ndjson --json` | 按记录顺序审计已发生的交互 |
-| `mck benchmark --check --json` | 执行八组发布基准并比对固定摘要 |
+| `mck check-http --json` | 检查内存参考服务的 HTTP 会话、响应格式和 SSE 断线续传 |
+| `mck stress --seed 7 --requests 64 --max-in-flight 8 --json` | 检查并发请求与响应的对应关系、背压和虚拟延迟分位数 |
+| `mck benchmark --check --json` | 执行十组发布基准并比对固定摘要 |
 | `mck report --from-benchmark --out scorecard.html` | 生成包含内嵌 SVG 的单文件基准报告 |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | 保存服务端契约快照和 SHA-256 指纹 |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | 按 JSON Pointer 列出变更，遇破坏性变更返回 1 |
-| `mck export-schemas --out-dir schemas` | 导出四个 Draft 2020-12 模式文件及文件字节摘要索引 |
+| `mck export-schemas --out-dir schemas` | 导出十个 Draft 2020-12 模式文件、SHA-256 索引和冻结的发布包 |
 
 也可使用完整命令名 `mcp-conformance-kit`。子进程命令按参数数组传递。如果服务端自身需要 `--json` 等同名参数，可先写报告选项，再用 `--cmd --` 引出完整服务端命令。退出码 0 表示已执行检查通过，1 表示契约失败或基准摘要变化，2 表示用法、输入或读写错误。
 
@@ -62,7 +64,9 @@ print(result.failures, result.digest)
 
 ## 发布验收
 
-八组基准覆盖内存与 stdio 会话、分页、转录回放、报告序列化、十五种单项缺陷、契约比较与模式文件校验。检出率与误报数的统计范围是内置参考样本。基准 JSON 的 `scenarios` 保留原六项，`extended_scenarios` 包含新增两项。固定摘要按此顺序覆盖全部八项。
+十组基准覆盖内存与 stdio 会话、分页、转录回放、报告序列化、资源与提示词、契约比较、模式文件、HTTP/SSE 和并发调度。每个故障单独注入，只有观察到对应规则失败才计入检出。发布矩阵包含二十个参考故障。基准 JSON 的 `scenarios` 保留原六项，`extended_scenarios` 包含四项。固定摘要按此顺序覆盖全部十项。
+
+自定义内存 HTTP 适配器可实现 `handle(HttpRequest) -> HttpResponse`，然后调用 `run_http_conformance(app)`。续传检查需要初次 GET 提供至少三条事件。使用 `mck check-http --defect replay_inclusive` 可观察重连后重复投递的事件。使用 `mck stress --defect swapped_response_id --json` 可观察响应 ID 与回显不匹配的记录。两个命令都支持 `--junit`、`--sarif` 和 `--html`。
 
 ```console
 python -m pip install pytest ruff mypy

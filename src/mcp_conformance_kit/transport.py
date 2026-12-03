@@ -15,7 +15,7 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import Any, Protocol, Self
 
-from ._core import canonical_json, decode_object
+from ._core import KIT_VERSION, canonical_json, decode_object
 
 Frame = dict[str, Any]
 Handler = Callable[[Frame], Frame | None]
@@ -69,19 +69,22 @@ class TranscriptReplayTransport:
         self._closed = False
         self._next: tuple[Frame, Frame | None] | None = None
 
-    def _legacy_initialization(self) -> bool:
+    def _client_version(self) -> str:
         if self._next is None:
             try:
                 self._next = next(self._records, None)
             except (OSError, ValueError, RecursionError):
                 # Let the normal exchange path report an unreadable transcript.
                 self.close()
-                return False
+                return KIT_VERSION
         if self._next is None or self._next[0].get("method") != "initialize":
-            return False
+            return KIT_VERSION
         params = self._next[0].get("params")
         info = params.get("clientInfo") if isinstance(params, dict) else None
-        return info == {"name": "mcp-conformance-kit", "version": "0.1.0"}
+        for version in ("0.1.0", "0.2.0"):
+            if info == {"name": "mcp-conformance-kit", "version": version}:
+                return version
+        return KIT_VERSION
 
     def send(self, frame: Frame) -> Frame | None:
         if self._closed:

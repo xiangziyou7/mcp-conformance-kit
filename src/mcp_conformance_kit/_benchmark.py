@@ -1,4 +1,4 @@
-"""Eight portable release gates. All observations in the digest are semantic."""
+"""Ten portable release gates. All observations in the digest are semantic."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from pydantic import Field
+
 from ._core import (
     CheckStatus,
     ConformanceFinding,
@@ -17,11 +19,26 @@ from ._core import (
     canonical_json,
     sha256_canonical,
 )
+from .http_conformance import ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
-from .reference_servers import DEFECTS, CompliantReferenceServer, FaultyReferenceServer
+from .reference_servers import (
+    FAULT_MATRIX,
+    STDIO_DEFECTS,
+    STRESS_FAULTS,
+    CompliantReferenceServer,
+    FaultyReferenceServer,
+    ReferenceServer,
+)
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
 from .schema_diff import capture_server_snapshot, diff_server_snapshots
-from .schemas import DIALECT, export_artifact_schemas, write_schema_bundle
+from .schemas import (
+    DIALECT,
+    BenchmarkSummary,
+    Scenario,
+    export_artifact_schemas,
+    write_schema_bundle,
+)
+from .stress import StressConfig, run_stress_suite
 from .transcript import audit_transcript
 from .transport import (
     Frame,
@@ -30,17 +47,17 @@ from .transport import (
     TranscriptReplayTransport,
 )
 
-EXPECTED_SHA256 = "e15b9cc672c832a86605ec40b8df12524821c7bfc09d833e48b73d14d9df184d"
-
-
-class Scenario(ConformanceModel):
-    name: str
-    passed: bool
-    evidence: tuple[str, ...]
+EXPECTED_SHA256 = "e906f76147c2cd17ae57c5b70b2dcd8c010803f02786b94076e76848378a66d2"
 
 
 class Benchmark(ConformanceModel):
     scenarios: tuple[Scenario, ...]
+    charts: dict[str, dict[str, int]] = Field(default_factory=dict, exclude=True)
+
+    def summary(self) -> BenchmarkSummary:
+        return BenchmarkSummary(
+            sha256=self.digest, scenarios=self.scenarios[:6], extended_scenarios=self.scenarios[6:]
+        )
 
     @property
     def digest(self) -> str:
@@ -86,26 +103,10 @@ def run_benchmark() -> Benchmark:
     ) as wire:
         stdio = verify(wire)
     rows.append(Scenario(name="stdio", passed=clean and stdio == memory, evidence=(stdio.digest,)))
-    signatures = {
-        "notification-response": "rpc.notification",
-        "stringified-id": "rpc.id",
-        "result-and-error": "rpc.exclusive",
-        "cursor-loop": "list.cycle",
-        "duplicate-tool": "list.unique",
-        "missing-required": "tool.outcome",
-        "malformed-content": "tool.content",
-        "unknown-method": "rpc.response",
-        "unstable-order": "list.determinism",
-        "version-crash": "rpc.exchange",
-        "malformed-resource": "resource.contents",
-        "unknown-resource": "resource.unknown",
-        "missing-prompt-argument": "prompt.required",
-        "invalid-prompt-role": "prompt.messages",
-        "cancel-response": "cancel.silence",
-    }
+    signatures = FAULT_MATRIX
     detected = []
     pagination = []
-    for defect in DEFECTS:
+    for defect in STDIO_DEFECTS:
         result = verify(InMemoryServerTransport(FaultyReferenceServer(defect)))
         rules = {row.rule for row in result.findings if row.status == CheckStatus.FAIL}
         if signatures[defect] in rules:
@@ -115,11 +116,11 @@ def run_benchmark() -> Benchmark:
     rows.append(
         Scenario(
             name="defects",
-            passed=clean and all(d in detected for d in DEFECTS[:10]),
+            passed=clean and all(d in detected for d in STDIO_DEFECTS[:10]),
             evidence=(
-                f"detected={sum(d in detected for d in DEFECTS[:10])}/10",
+                f"detected={sum(d in detected for d in STDIO_DEFECTS[:10])}/10",
                 f"false_positives={memory.failures}",
-                *(d for d in detected if d in DEFECTS[:10]),
+                *(d for d in detected if d in STDIO_DEFECTS[:10]),
             ),
         )
     )
@@ -172,7 +173,7 @@ def run_benchmark() -> Benchmark:
     rows.append(
         Scenario(
             name="Resources, prompts & cancellation conformance (15/15 defect recall)",
-            passed=clean and len(detected) == len(DEFECTS) == 15,
+            passed=clean and len(detected) == len(STDIO_DEFECTS) == 15,
             evidence=(f"detected={len(detected)}/15", *detected[10:]),
         )
     )
@@ -197,10 +198,64 @@ def run_benchmark() -> Benchmark:
         Scenario(
             name="Breaking-change contract diff & Draft 2020-12 schemas",
             passed=exact
-            and len(index) == 4
+            and len(index) == 10
             and [(c.path, c.breaking) for c in diff.changes]
             == [("/tools/color", True), ("/prompts/review", False)],
             evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
         )
     )
-    return Benchmark(scenarios=tuple(rows))
+    http = run_http_conformance(ReferenceHttpMcpServer())
+    http_rules = {
+        rule: int(all(row.status == CheckStatus.PASS for row in http.findings if row.rule == rule))
+        for rule in sorted({r.rule for r in http.findings})
+    }
+    http_defect = "replay_inclusive"
+    faulty_http = run_http_conformance(ReferenceHttpMcpServer(http_defect))
+    if any(
+        row.rule == signatures[http_defect] and row.status == CheckStatus.FAIL
+        for row in faulty_http.findings
+    ):
+        detected.append(http_defect)
+    rows.append(
+        Scenario(
+            name="Streamable HTTP and SSE",
+            passed=len(http_rules) == 8 and all(http_rules.values()) and http_defect in detected,
+            evidence=(http.digest, faulty_http.digest, signatures[http_defect]),
+        )
+    )
+    config = StressConfig()
+    stress = run_stress_suite(config)
+    for defect, rule in STRESS_FAULTS.items():
+        faulty = run_stress_suite(config, ReferenceServer(config.max_in_flight, defect))
+        if any(row.rule == rule and row.status == CheckStatus.FAIL for row in faulty.findings):
+            detected.append(defect)
+    matrix = {f"{name} / {rule}": int(name in detected) for name, rule in signatures.items()}
+    rows.append(
+        Scenario(
+            name="Concurrency and backpressure",
+            passed=stress.failures == 0
+            and stress.out_of_order > 0
+            and len(detected) == len(signatures) == 20,
+            evidence=(
+                stress.digest,
+                f"detected={len(detected)}/20",
+                *(label for label, found in matrix.items() if found),
+            ),
+        )
+    )
+    charts = {
+        "Core conformance checks": {
+            status.value: sum(row.status == status for row in memory.findings)
+            for status in CheckStatus
+        },
+        "HTTP and SSE rules passed": http_rules,
+        "Concurrent requests": {
+            "Responses delivered": stress.delivered,
+            "Peak in flight": stress.peak_in_flight,
+            "Backpressure refusals": stress.backpressure_count,
+            "Out-of-order completions": stress.out_of_order,
+        },
+        "Response latency in virtual ticks": stress.latency_ticks.model_dump(),
+        "Fault detection by expected rule": matrix,
+    }
+    return Benchmark(scenarios=tuple(rows), charts=charts)

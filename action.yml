@@ -1,5 +1,5 @@
 name: MCP contract conformance
-description: Verify MCP sessions, capture and compare server contracts, or run the v0.2.0 benchmark.
+description: Verify MCP sessions, compare server contracts, or run the v1.0.0 HTTP and stress benchmark.
 inputs:
   command:
     description: Local server command as a JSON array of strings.

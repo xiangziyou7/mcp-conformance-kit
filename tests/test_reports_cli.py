@@ -71,7 +71,16 @@ def test_cli_benchmark_and_scorecard(tmp_path, capsys):
     path = tmp_path / "report.html"
     assert main(["report", "--from-benchmark", "--out", str(path)]) == 0
     doc = _Document()
-    doc.feed(path.read_text(encoding="utf-8"))
+    page = path.read_text(encoding="utf-8")
+    doc.feed(page)
+    assert page.isascii() and "http://" not in page and "https://" not in page
+    assert doc.tags.count("svg") == 6 and "script" not in doc.tags
+    assert {
+        "HTTP and SSE rules passed",
+        "Response latency in virtual ticks",
+        "Fault detection by expected rule",
+        "swapped_response_id / STRESS-002",
+    } <= set(doc.values)
     assert "defects" in doc.values
     assert EXPECTED_SHA256 in doc.values
 

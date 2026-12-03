@@ -152,8 +152,13 @@ def verify(
             reply is not None and "error" in reply and not has_code(reply, -32602),
             "Expected lifecycle rejection before initialization",
         )
-    legacy = isinstance(transport, TranscriptReplayTransport) and transport._legacy_initialization()
-    caps = handshake(log, initialize(session, "0.1.0" if legacy else KIT_VERSION))
+    version = (
+        transport._client_version()
+        if isinstance(transport, TranscriptReplayTransport)
+        else KIT_VERSION
+    )
+    legacy = version == "0.1.0"
+    caps = handshake(log, initialize(session, version))
     if caps is None:
         return log.result()
     initialized(session)

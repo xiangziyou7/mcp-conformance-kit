@@ -6,6 +6,7 @@ import html
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Mapping
 
 from ._core import KIT_VERSION, CheckSeverity, CheckStatus, SuiteResult, canonical_json
 
@@ -58,7 +59,12 @@ def render_sarif_json(result: SuiteResult) -> str:
     for row in result.findings:
         if row.status != CheckStatus.FAIL:
             continue
-        module = modules.get(row.rule.partition(".")[0], "protocol_checks")
+        if row.rule.startswith("HTTP-"):
+            module = "http_conformance"
+        elif row.rule.startswith("STRESS-"):
+            module = "stress"
+        else:
+            module = modules.get(row.rule.partition(".")[0], "protocol_checks")
         location = {"artifactLocation": {"uri": f"src/mcp_conformance_kit/{module}.py"}}
         findings.append(
             {
@@ -92,7 +98,31 @@ def render_sarif_json(result: SuiteResult) -> str:
     )
 
 
-def render_html_scorecard(result: SuiteResult, *, benchmark_digest: str | None = None) -> str:
+def _chart(title: str, values: Mapping[str, int]) -> str:
+    maximum = max(1, max(values.values(), default=0))
+    height = 24 * len(values)
+    rows = []
+    for i, (label, value) in enumerate(values.items()):
+        y = i * 24
+        width = 180 * value // maximum
+        rows.append(
+            f'<text x="0" y="{y + 15}">{html.escape(_clean(label))}</text>'
+            f'<rect x="400" y="{y + 3}" width="{width}" height="14" fill="#287851"/>'
+            f'<text x="594" y="{y + 15}">{value}</text>'
+        )
+    title = html.escape(_clean(title))
+    return (
+        f'<section><h2>{title}</h2><svg viewBox="0 0 650 {height}" role="img" '
+        f'aria-label="{title}"><title>{title}</title>' + "".join(rows) + "</svg></section>"
+    )
+
+
+def render_html_scorecard(
+    result: SuiteResult,
+    *,
+    benchmark_digest: str | None = None,
+    charts: Mapping[str, Mapping[str, int]] | None = None,
+) -> str:
     counts = Counter(row.status for row in result.findings)
     label = "Benchmark" if benchmark_digest is not None else "Result"
     digest = html.escape(benchmark_digest) if benchmark_digest is not None else result.digest
@@ -118,11 +148,12 @@ def render_html_scorecard(result: SuiteResult, *, benchmark_digest: str | None =
         "<style>body{font:16px system-ui;max-width:72rem;margin:2rem auto;padding:1rem}"
         "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #aaa;"
         "text-align:left;padding:.4rem}code,td{overflow-wrap:anywhere}</style><main>"
-        f"<h1>MCP conformance</h1><p>{counts[CheckStatus.PASS]} passed, "
+        f"<h1>MCP conformance {KIT_VERSION}</h1><p>{counts[CheckStatus.PASS]} passed, "
         f"{result.failures} failed, {counts[CheckStatus.SKIP]} skipped</p>"
         '<svg viewBox="0 0 600 18" width="100%" height="18" role="img" aria-label="Check outcomes">'
         + "".join(segments)
         + f"</svg><p>{label} SHA-256 <code>{digest}</code></p>"
-        "<table><thead><tr><th>Rule</th><th>Subject</th><th>Status</th><th>Message</th></tr>"
+        + "".join(_chart(title, values) for title, values in (charts or {}).items())
+        + "<table><thead><tr><th>Rule</th><th>Subject</th><th>Status</th><th>Message</th></tr>"
         f"</thead><tbody>{rows}</tbody></table></main></html>"
     )

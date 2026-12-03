@@ -11,23 +11,25 @@ from ._core import KIT_VERSION, JsonValueError, canonical_json, decode_object
 from ._rpc import VERSION, VERSIONS
 from .transport import DEFAULT_CAP, Frame
 
-DEFECTS = (
-    "notification-response",
-    "stringified-id",
-    "result-and-error",
-    "cursor-loop",
-    "duplicate-tool",
-    "missing-required",
-    "malformed-content",
-    "unknown-method",
-    "unstable-order",
-    "version-crash",
-    "malformed-resource",
-    "unknown-resource",
-    "missing-prompt-argument",
-    "invalid-prompt-role",
-    "cancel-response",
-)
+STDIO_FAULTS = {
+    "notification-response": "rpc.notification",
+    "stringified-id": "rpc.id",
+    "result-and-error": "rpc.exclusive",
+    "cursor-loop": "list.cycle",
+    "duplicate-tool": "list.unique",
+    "missing-required": "tool.outcome",
+    "malformed-content": "tool.content",
+    "unknown-method": "rpc.response",
+    "unstable-order": "list.determinism",
+    "version-crash": "rpc.exchange",
+    "malformed-resource": "resource.contents",
+    "unknown-resource": "resource.unknown",
+    "missing-prompt-argument": "prompt.required",
+    "invalid-prompt-role": "prompt.messages",
+    "cancel-response": "cancel.silence",
+}
+STDIO_DEFECTS = tuple(STDIO_FAULTS)
+DEFECTS = STDIO_DEFECTS
 
 
 def _object(properties: Frame) -> Frame:
@@ -197,7 +199,7 @@ class CompliantReferenceServer:
 class FaultyReferenceServer(CompliantReferenceServer):
     def __init__(self, defect: str):
         super().__init__()
-        if defect not in DEFECTS:
+        if defect not in STDIO_DEFECTS:
             raise ValueError("Unknown fixture defect")
         self.defect = defect
         self._list_runs = 0
@@ -259,9 +261,68 @@ class FaultyReferenceServer(CompliantReferenceServer):
         return reply
 
 
+STRESS_FAULTS = {
+    "duplicate_response_id": "STRESS-001",
+    "swapped_response_id": "STRESS-002",
+    "dropped_response": "STRESS-003",
+    "unbounded_buffer_overflow": "STRESS-004",
+}
+
+
+FAULT_MATRIX = {**STDIO_FAULTS, "replay_inclusive": "HTTP-006", **STRESS_FAULTS}
+
+
+class ReferenceServer(CompliantReferenceServer):
+    """An initialized echo session with a bounded virtual-time completion queue."""
+
+    def __init__(self, max_in_flight: int = 8, defect: str | None = None) -> None:
+        super().__init__()
+        if max_in_flight < 1 or (defect is not None and defect not in STRESS_FAULTS):
+            raise ValueError("Invalid stress fixture configuration")
+        self.initialized = self.ready = True
+        self.capacity = max_in_flight
+        self.defect = defect
+        self._injected = False
+        self._queue: list[tuple[int, Frame]] = []
+
+    def submit(self, request: Frame, due: int) -> bool:
+        if len(self._queue) >= self.capacity and self.defect != "unbounded_buffer_overflow":
+            return False
+        reply = self.handle(request)
+        if reply is None:
+            raise ValueError("Expected an identified request")
+        self._queue.append((due, reply))
+        return True
+
+    def notify(self, frame: Frame) -> Frame | None:
+        if frame.get("method") == "notifications/cancelled":
+            target = frame["params"]["requestId"]
+            self._queue = [(due, r) for due, r in self._queue if r["id"] != target]
+        return self.handle(frame)
+
+    def poll(self, now: int) -> list[Frame]:
+        replies = []
+        self._queue.sort(key=lambda item: item[0])
+        while self._queue and self._queue[0][0] <= now:
+            _, reply = self._queue.pop(0)
+            if not self._injected:
+                if self.defect == "duplicate_response_id":
+                    replies.append(reply.copy())
+                    self._injected = True
+                elif self.defect == "swapped_response_id" and self._queue:
+                    other = self._queue[0][1]
+                    reply["id"], other["id"] = other["id"], reply["id"]
+                    self._injected = True
+                elif self.defect == "dropped_response":
+                    self._injected = True
+                    continue
+            replies.append(reply)
+        return replies
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--defect", choices=DEFECTS)
+    parser.add_argument("--defect", choices=STDIO_DEFECTS)
     args = parser.parse_args(argv)
     server = FaultyReferenceServer(args.defect) if args.defect else CompliantReferenceServer()
     while line := sys.stdin.buffer.readline(DEFAULT_CAP + 1):

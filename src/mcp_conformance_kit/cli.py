@@ -9,10 +9,13 @@ from pathlib import Path
 
 from ._benchmark import EXPECTED_SHA256, run_benchmark
 from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
+from .http_conformance import HTTP_FAULTS, ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
+from .reference_servers import STRESS_FAULTS, ReferenceServer
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
 from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
 from .schemas import write_schema_bundle
+from .stress import StressConfig, StressReport, run_stress_suite
 from .transcript import audit_transcript
 from .transport import StdioSubprocessTransport
 
@@ -33,6 +36,16 @@ def _show(result: SuiteResult, as_json: bool) -> None:
             if row.status != CheckStatus.PASS:
                 print(f"{row.status.value} {row.rule} [{row.subject}] {row.message}")
         print(f"{len(result.findings)} checks, {result.failures} failed, sha256 {result.digest}")
+        if isinstance(result, StressReport):
+            stats = result.latency_ticks
+            print(
+                f"{result.delivered} responses, peak in flight {result.peak_in_flight}, "
+                f"{result.out_of_order} out of order, {result.backpressure_count} refusals"
+            )
+            print(
+                f"Latency in ticks: p50 {stats.p50}, p95 {stats.p95}, "
+                f"p99 {stats.p99}, max {stats.max}"
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -47,8 +60,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     stdio.add_argument(
         "--relaxed-lifecycle", action="store_true", help="omit pre-initialization probe"
     )
-    for option in ("junit", "sarif", "html"):
-        stdio.add_argument("--" + option, type=Path)
+    http = commands.add_parser("check-http")
+    http.add_argument("--defect", choices=HTTP_FAULTS)
+    stress = commands.add_parser("stress")
+    stress.add_argument("--defect", choices=STRESS_FAULTS)
+    defaults = StressConfig()
+    stress.add_argument("--seed", type=int, default=defaults.seed)
+    stress.add_argument("--requests", type=int, default=defaults.requests)
+    stress.add_argument("--max-in-flight", type=int, default=defaults.max_in_flight)
+    for subcommand in (http, stress):
+        subcommand.add_argument("--json", action="store_true")
+    for subcommand in (stdio, http, stress):
+        for option in ("junit", "sarif", "html"):
+            subcommand.add_argument("--" + option, type=Path)
     replay = commands.add_parser("verify-transcript")
     replay.add_argument("--input", required=True, type=Path)
     replay.add_argument("--json", action="store_true")
@@ -113,11 +137,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.action == "export-schemas":
             write_schema_bundle(args.out_dir)
             return 0
-        if args.action == "verify-stdio":
-            if not command:
-                parser.error("use --cmd followed by a command argument vector")
-            with StdioSubprocessTransport(command) as transport:
-                result = verify(transport, strict_lifecycle=not args.relaxed_lifecycle)
+        if args.action in ("verify-stdio", "check-http", "stress"):
+            result: SuiteResult
+            if args.action == "check-http":
+                result = run_http_conformance(ReferenceHttpMcpServer(args.defect))
+            elif args.action == "stress":
+                config = StressConfig(
+                    seed=args.seed, requests=args.requests, max_in_flight=args.max_in_flight
+                )
+                result = run_stress_suite(
+                    config, ReferenceServer(config.max_in_flight, args.defect)
+                )
+            else:
+                if not command:
+                    parser.error("use --cmd followed by a command argument vector")
+                with StdioSubprocessTransport(command) as transport:
+                    result = verify(transport, strict_lifecycle=not args.relaxed_lifecycle)
             for path, render in (
                 (args.junit, render_junit_xml),
                 (args.sarif, render_sarif_json),
@@ -133,20 +168,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return int(result.failures > 0)
         benchmark = run_benchmark()
         if args.action == "report":
-            page = render_html_scorecard(benchmark.scorecard(), benchmark_digest=benchmark.digest)
+            page = render_html_scorecard(
+                benchmark.scorecard(), benchmark_digest=benchmark.digest, charts=benchmark.charts
+            )
             args.out.write_bytes(page.encode("utf-8"))
         else:
             if args.json:
-                scenarios = benchmark.model_dump(mode="json")["scenarios"]
-                print(
-                    canonical_json(
-                        {
-                            "sha256": benchmark.digest,
-                            "scenarios": scenarios[:6],
-                            "extended_scenarios": scenarios[6:],
-                        }
-                    )
-                )
+                print(canonical_json(benchmark.summary()))
             else:
                 for item in benchmark.scenarios:
                     print(f"{'pass' if item.passed else 'fail'} {item.name}")

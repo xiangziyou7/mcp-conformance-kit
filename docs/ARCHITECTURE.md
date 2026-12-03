@@ -1,4 +1,4 @@
-# Verification profile for v0.2.0
+# Verification profile for v1.0.0
 
 ## Session ownership
 
@@ -31,7 +31,7 @@ An outbound notification has a 50 ms default observation window. A later unexpec
 
 `diff_server_snapshots` compares identities and reports changes using escaped JSON Pointer segments. An input type or enum may widen. An output type or enum may narrow while preserving the old consumer's guarantee. Added required input or prompt arguments, removed entries and removed capabilities break callers. Documentation changes are compatible. The checker compares individual declarations recursively and treats unrecognized schema assertion changes conservatively as breaking. It does not prove equivalence across arbitrary combinations of JSON Schema assertions.
 
-`export_artifact_schemas` returns self-contained schema documents keyed by filename. `write_schema_bundle` writes their canonical ASCII JSON with one final LF, then writes `index.json` mapping each schema filename to SHA-256 over its exact bytes including that LF. The four documents describe the serialized Python artifact models.
+`export_artifact_schemas` returns self-contained schema documents keyed by filename. `write_schema_bundle` writes their canonical ASCII JSON with one final LF, then writes `index.json` mapping each schema filename to SHA-256 over its exact bytes including that LF. The ten schemas cover the original suite, finding, snapshot and diff models, the CLI conformance report, HTTP report, stress report, benchmark summary, SARIF output and digest index. The combined filename-to-schema map is frozen in `schemas/artifact-schemas-1.0.0.json`. A test compares its exact bytes with a fresh export.
 
 Strict lifecycle, item uniqueness, invalid-cursor handling, tool descriptions, and repeatable ordering are release-profile expectations. For valid probes the server fixture must be prepared to produce a successful result. A tool that depends on an external record or authorization may require a test fixture with matching data.
 
@@ -51,7 +51,61 @@ Canonical encoding sorts object keys, preserves array order, escapes non-ASCII t
 
 JUnit represents failures and skips as testcase children. SARIF 2.1.0 reports violations with the exchange subject as a logical location and the corresponding verifier source module as the physical artifact. HTML includes a status bar, an accessible text summary, individual findings and the suite digest. Server-controlled strings are escaped before rendering.
 
-## Protocol references
+## Streamable HTTP sessions and resumability
+
+The in-memory adapter handles one HTTP request at a time. Headers are case-insensitive immutable snapshots. The profile accepts JSON POSTs and negotiates JSON or a message event stream. A successful initialize allocates a session and negotiates the protocol version. Requests that follow carry both values. DELETE discards the session, its MCP state and its replay history. The fixture applies an exact Origin allowlist before dispatch, including on GET and DELETE. Origin absence is allowed for local clients.
+
+| Rule | Observation |
+| --- | --- |
+| HTTP-001 | Missing and non-JSON media types cause rejection. |
+| HTTP-002 | JSON and SSE each return a correlated ping. An unsupported Accept value yields 406. |
+| HTTP-003 | Session IDs distinguish clients. Missing, unknown and terminated IDs fail. Another session survives DELETE. |
+| HTTP-004 | Malformed and unsupported protocol versions fail. The negotiated version still works. |
+| HTTP-005 | An explicit allowed origin succeeds and an untrusted origin receives 403. |
+| HTTP-006 | Every frame carries an ID, event type and data. Reconnecting with each cursor returns exactly its remaining stream suffix. |
+| HTTP-007 | Notifications receive 202 with zero response bytes. |
+| HTTP-008 | Malformed JSON and a valid oversized JSON body fail. The session can still ping. |
+
+For the finite replay fixture, each fresh GET opens a distinct stream containing three JSON-RPC notifications. Event IDs identify the session, stream and position. POST streams have independent cursors. A reconnect after the final event returns an empty event stream. LF and CRLF are accepted, including boundaries inside UTF-8 code points. The parser accumulates raw bytes through a complete line before decoding. A blank line dispatches a complete frame. Custom adapters should provide at least three events on the initial GET and configure the probe with their allowed origin and payload limit.
+
+## Concurrent correlation and backpressure
+
+`run_stress_suite` accepts a fresh initialized echo adapter implementing `submit`, `notify` and `poll`. Admission queues a request with a virtual completion tick. The verifier fills the window, attempts one more submission, cancels a pending request and retries admission. It advances a monotonic clock through each wave, with a seeded permutation of completion ticks. A finite drain deadline also terminates a run with a missing response.
+
+Integer and string IDs with the same spelling carry different echo payloads. Each completion must match an issued ID and both text and structured echo data. A set tracks the first delivery of each ID. The report records refusals, peak admission, completions that follow a later submission, and nearest-rank p50, p95, p99 and maximum latency from admission to observed delivery. Units are virtual ticks. These measurements describe the scheduled fixture workload.
+
+## Release fault matrix
+
+`reference_servers.FAULT_MATRIX` maps each release fixture to its required rule. Each row runs against a fresh fixture. Detection requires a failed finding with the listed rule. The original `DEFECTS` tuple enumerates the stdio fixtures accepted by `FaultyReferenceServer`. The HTTP module also provides individual switches for testing the other seven HTTP rules.
+
+| Fault | Required rule | Injected behavior |
+| --- | --- | --- |
+| notification-response | rpc.notification | Replies to an outbound notification |
+| stringified-id | rpc.id | Converts an integer ID to a string |
+| result-and-error | rpc.exclusive | Returns both result and error |
+| cursor-loop | list.cycle | Repeats a pagination cursor |
+| duplicate-tool | list.unique | Advertises the same tool name twice |
+| missing-required | tool.outcome | Accepts an echo call missing its required field |
+| malformed-content | tool.content | Omits text from a text result |
+| unknown-method | rpc.response | Drops the method-not-found response |
+| unstable-order | list.determinism | Changes discovery order between traversals |
+| version-crash | rpc.exchange | Raises on an invalid JSON-RPC version |
+| malformed-resource | resource.contents | Emits invalid text and binary fields |
+| unknown-resource | resource.unknown | Reports success for an unknown resource |
+| missing-prompt-argument | prompt.required | Accepts an omitted required argument |
+| invalid-prompt-role | prompt.messages | Emits an unsupported prompt role |
+| cancel-response | cancel.silence | Replies to a cancellation notification |
+| replay_inclusive | HTTP-006 | Replays the cursor event a second time |
+| duplicate_response_id | STRESS-001 | Delivers a completed response twice |
+| swapped_response_id | STRESS-002 | Exchanges IDs between two pending echo responses |
+| dropped_response | STRESS-003 | Omits a scheduled completion |
+| unbounded_buffer_overflow | STRESS-004 | Admits the request beyond the configured bound |
+
+## v1.x compatibility
+
+The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes the original v0.1.0 and v0.2.0 initialization records. The benchmark JSON keeps the first six scenarios in their original array and appends extensions in order. Its SHA-256 covers canonical JSON with one `scenarios` array containing all ten entries. The release pins the digest, schema bytes and named rule identifiers. New release profiles can add rules and versioned schema bundles. Consumers can select an exact release for repeatable comparisons.
+
+## Specifications
 
 - [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)
 - [MCP pagination](https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/pagination)
