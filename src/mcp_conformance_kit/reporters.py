@@ -1,0 +1,124 @@
+"""Deterministic reports without timestamps, host paths, or remote assets."""
+
+from __future__ import annotations
+
+import html
+import re
+import xml.etree.ElementTree as ET
+from collections import Counter
+
+from ._core import CheckSeverity, CheckStatus, SuiteResult, canonical_json
+
+_INVALID_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _clean(value: str) -> str:
+    return _INVALID_XML.sub("\ufffd", value)
+
+
+def render_junit_xml(result: SuiteResult) -> str:
+    counts = Counter(row.status for row in result.findings)
+    root = ET.Element(
+        "testsuite",
+        name="MCP conformance",
+        tests=str(len(result.findings)),
+        failures=str(result.failures),
+        skipped=str(counts[CheckStatus.SKIP]),
+        errors="0",
+    )
+    for index, row in enumerate(result.findings, 1):
+        case = ET.SubElement(
+            root, "testcase", classname=_clean(row.rule), name=_clean(f"{index}. {row.subject}")
+        )
+        if row.status == CheckStatus.FAIL:
+            ET.SubElement(case, "failure", message=_clean(row.message), type=row.severity.value)
+        elif row.status == CheckStatus.SKIP:
+            ET.SubElement(case, "skipped", message=_clean(row.message))
+    return ET.tostring(root, encoding="unicode")
+
+
+def render_sarif_json(result: SuiteResult) -> str:
+    rules = sorted({row.rule for row in result.findings})
+    levels = {
+        CheckSeverity.REQUIRED: "error",
+        CheckSeverity.RECOMMENDED: "warning",
+        CheckSeverity.ADVISORY: "note",
+    }
+    modules = {
+        "rpc": "_rpc",
+        "tool": "schema_checks",
+        "transcript": "transcript",
+        "benchmark": "_benchmark",
+    }
+    findings = []
+    for row in result.findings:
+        if row.status != CheckStatus.FAIL:
+            continue
+        module = modules.get(row.rule.partition(".")[0], "protocol_checks")
+        location = {"artifactLocation": {"uri": f"src/mcp_conformance_kit/{module}.py"}}
+        findings.append(
+            {
+                "ruleId": row.rule,
+                "level": levels[row.severity],
+                "message": {"text": f"{row.subject}: {row.message}"},
+                "locations": [
+                    {
+                        "physicalLocation": location,
+                        "logicalLocations": [{"fullyQualifiedName": row.subject or row.rule}],
+                    }
+                ],
+            }
+        )
+    return canonical_json(
+        {
+            "version": "2.1.0",
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "mcp-conformance-kit",
+                            "version": "0.1.0",
+                            "rules": [{"id": rule} for rule in rules],
+                        }
+                    },
+                    "results": findings,
+                }
+            ],
+        }
+    )
+
+
+def render_html_scorecard(result: SuiteResult, *, benchmark_digest: str | None = None) -> str:
+    counts = Counter(row.status for row in result.findings)
+    label = "Benchmark" if benchmark_digest is not None else "Result"
+    digest = html.escape(benchmark_digest) if benchmark_digest is not None else result.digest
+    colors = {"pass": "#287851", "fail": "#b13b35", "skip": "#6b7280"}
+    total = max(1, len(result.findings))
+    segments = []
+    x = 0
+    for status in CheckStatus:
+        width = 600 * counts[status] // total
+        segments.append(f'<rect x="{x}" width="{width}" height="18" fill="{colors[status]}"/>')
+        x += width
+
+    def escape(value: str) -> str:
+        return html.escape(_clean(value))
+
+    rows = "".join(
+        f"<tr><td>{escape(row.rule)}</td><td>{escape(row.subject)}</td>"
+        f"<td>{row.status.value}</td><td>{escape(row.message)}</td></tr>"
+        for row in result.findings
+    )
+    return (
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>MCP conformance</title>'
+        "<style>body{font:16px system-ui;max-width:72rem;margin:2rem auto;padding:1rem}"
+        "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #aaa;"
+        "text-align:left;padding:.4rem}code,td{overflow-wrap:anywhere}</style><main>"
+        f"<h1>MCP conformance</h1><p>{counts[CheckStatus.PASS]} passed, "
+        f"{result.failures} failed, {counts[CheckStatus.SKIP]} skipped</p>"
+        '<svg viewBox="0 0 600 18" width="100%" height="18" role="img" aria-label="Check outcomes">'
+        + "".join(segments)
+        + f"</svg><p>{label} SHA-256 <code>{digest}</code></p>"
+        "<table><thead><tr><th>Rule</th><th>Subject</th><th>Status</th><th>Message</th></tr>"
+        f"</thead><tbody>{rows}</tbody></table></main></html>"
+    )

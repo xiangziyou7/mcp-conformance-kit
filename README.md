@@ -1,0 +1,72 @@
+# mcp-conformance-kit
+
+[简体中文](README_zh.md)
+
+Run a reproducible contract check against a local Model Context Protocol server. The verifier negotiates a session, walks advertised collections, calls tools with schema-derived inputs, and reports the exact exchange that failed. A recorded session can also be audited offline.
+
+Python 3.11+ · Apache-2.0 · Pydantic v2 · No MCP SDK, HTTP client, or external service.
+
+## First run
+
+```console
+python -m pip install .
+mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
+mck benchmark --check
+```
+
+To see a failing contract, run the same verifier with the fixture below. The report identifies the missing text field in a tool result.
+
+```console
+mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --defect malformed-content
+```
+
+The active suite **executes advertised tools**. Use a local test server with disposable state and fixtures that accept representative schema-valid arguments. The default profile checks pre-initialization rejection, stable ordering, and invalid cursors. Use `--relaxed-lifecycle` for a server that requires initialization as the first exchange. Collection checks follow advertised capabilities. An unsupported schema assertion produces a visible SKIP.
+
+## Commands
+
+| Command | Output |
+| --- | --- |
+| `mck verify-stdio --cmd PROGRAM ARG... --json` | Canonical JSON findings, failure count and SHA-256 |
+| `mck verify-transcript --input session.ndjson --json` | Passive checks for recorded exchanges |
+| `mck benchmark --check --json` | Six release scenarios and comparison with the pinned digest |
+| `mck report --from-benchmark --out scorecard.html` | Standalone HTML benchmark scorecard |
+
+The full executable name is `mcp-conformance-kit`. Arguments go directly to the child process. If a child needs a verifier option such as `--json`, place the report options first and pass the entire command after `--cmd --`. Exit status 0 means the performed checks passed, 1 means a contract failure or digest mismatch, and 2 means an input, usage or I/O error.
+
+## Transcripts and Python API
+
+Store one JSON object per UTF-8 line. Pair each outgoing request with its incoming response. Use JSON null for notification silence. This one-line file is a complete ping audit.
+
+```json
+{"request":{"jsonrpc":"2.0","id":"ping","method":"ping"},"response":{"jsonrpc":"2.0","id":"ping","result":{}}}
+```
+
+The CLI audits the supplied records in order. For exact replay of the active suite, pass a capture of that suite to `TranscriptReplayTransport` and call `assert_exhausted()` after verification.
+
+```python
+from mcp_conformance_kit import InMemoryServerTransport, verify
+from mcp_conformance_kit.reference_servers import CompliantReferenceServer
+
+transport = InMemoryServerTransport(CompliantReferenceServer())
+try:
+    result = verify(transport)
+finally:
+    transport.close()
+print(result.failures, result.digest)
+```
+
+## Release gates
+
+The benchmark compares the compliant in-memory and stdio results, measures detection of ten individual fixture defects, checks pagination failures, replays the session, and validates report serialization. The recall and false-positive counts apply to these fixtures. The digest covers scenario evidence and excludes host paths and timing.
+
+```console
+python -m pip install pytest ruff mypy
+python -m pytest -q
+ruff check src tests benchmarks
+mypy --strict src
+python benchmarks/run_bench.py --check
+```
+
+CI runs the same digest gate on Ubuntu and Windows with Python 3.11, 3.12 and 3.13. The composite Action accepts a JSON argument vector in `command` or a capture path in `transcript`. With neither input it runs the pinned benchmark. Select Python 3.11+ before calling the Action.
+
+For the supported schema keywords, transport limits, and evidence model, see [Architecture](docs/ARCHITECTURE.md).

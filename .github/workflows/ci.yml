@@ -1,0 +1,36 @@
+name: Conformance
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  release-gates:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install .
+      - run: python -m pip install pytest ruff mypy
+      - run: python -m pytest -q
+      - run: ruff check src tests benchmarks
+      - run: mypy --strict src
+      - run: python benchmarks/run_bench.py --check
+      - run: mck benchmark --check
+      - run: mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-${{ matrix.os }}-${{ matrix.python }}
+          path: |
+            junit.xml
+            findings.sarif
+            scorecard.html
