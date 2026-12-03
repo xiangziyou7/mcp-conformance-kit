@@ -10,6 +10,8 @@ from typing import Any, NoReturn
 
 from pydantic import BaseModel, ConfigDict
 
+KIT_VERSION = "0.2.0"
+
 
 class ConformanceModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

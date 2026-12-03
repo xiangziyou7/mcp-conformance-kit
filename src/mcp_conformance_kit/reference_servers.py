@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from ._core import JsonValueError, canonical_json, decode_object
+from ._core import KIT_VERSION, JsonValueError, canonical_json, decode_object
 from ._rpc import VERSION, VERSIONS
 from .transport import DEFAULT_CAP, Frame
 
@@ -22,6 +22,11 @@ DEFECTS = (
     "unknown-method",
     "unstable-order",
     "version-crash",
+    "malformed-resource",
+    "unknown-resource",
+    "missing-prompt-argument",
+    "invalid-prompt-role",
+    "cancel-response",
 )
 
 
@@ -67,7 +72,10 @@ class CompliantReferenceServer:
         self.ready = False
         self.collections: dict[str, list[Frame]] = {
             "tools": _tools(),
-            "prompts": [{"name": "intro"}, {"name": "summary"}],
+            "prompts": [
+                {"name": "intro"},
+                {"name": "summary", "arguments": [{"name": "topic", "required": True}]},
+            ],
             "resources": [{"uri": "demo:///a", "name": "A"}, {"uri": "demo:///b", "name": "B"}],
         }
 
@@ -101,13 +109,46 @@ class CompliantReferenceServer:
             self.initialized = True
             result = {
                 "protocolVersion": proposed if proposed in VERSIONS else VERSION,
-                "serverInfo": {"name": "reference", "version": "0.1.0"},
+                "serverInfo": {"name": "reference", "version": KIT_VERSION},
                 "capabilities": {k: {} for k in self.collections},
             }
         elif method == "ping":
             result = {}
         elif not self.ready:
             return _error(identifier, -32002, "Server not initialized")
+        elif method == "resources/read":
+            uri = params.get("uri")
+            if uri not in [item["uri"] for item in self.collections.get("resources", [])]:
+                return _error(identifier, -32002, "Resource not found")
+            payload = {"blob": "Yg=="} if uri == "demo:///b" else {"text": "A"}
+            result = {"contents": [{"uri": uri, **payload}]}
+        elif method == "resources/templates/list":
+            if "cursor" in params:
+                return _error(identifier, -32602, "Invalid cursor")
+            result = {"resourceTemplates": [{"name": "Entry", "uriTemplate": "demo:///{entry}"}]}
+        elif method == "prompts/get":
+            prompt = next(
+                (p for p in self.collections.get("prompts", []) if p["name"] == params.get("name")),
+                None,
+            )
+            args = params.get("arguments", {})
+            if (
+                prompt is None
+                or not isinstance(args, dict)
+                or any(
+                    a.get("required") and not isinstance(args.get(a["name"]), str)
+                    for a in prompt.get("arguments", [])
+                )
+            ):
+                return _error(identifier, -32602, "Unknown prompt or missing argument")
+            result = {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {"type": "text", "text": args.get("topic", "Introduction")},
+                    }
+                ]
+            }
         elif method.endswith("/list") and method[:-5] in self.collections:
             key = method[:-5]
             entries = self.collections[key]
@@ -178,7 +219,9 @@ class FaultyReferenceServer(CompliantReferenceServer):
                 self.collections["tools"].reverse()
         reply = super().handle(request)
         if reply is None:
-            if self.defect == "notification-response":
+            if self.defect == "notification-response" or (
+                self.defect == "cancel-response" and method == "notifications/cancelled"
+            ):
                 return {"jsonrpc": "2.0", "id": None, "result": {}}
             return None
         if self.defect == "stringified-id" and type(reply["id"]) is int:
@@ -199,6 +242,20 @@ class FaultyReferenceServer(CompliantReferenceServer):
                 return {"jsonrpc": "2.0", "id": reply["id"], "result": {"content": []}}
         elif self.defect == "malformed-content" and method == "tools/call" and "result" in reply:
             reply["result"]["content"] = [{"type": "text"}]
+        elif (
+            self.defect == "malformed-resource" and method == "resources/read" and "result" in reply
+        ):
+            reply["result"]["contents"][0].update(text=1, blob="?")
+        elif self.defect == "unknown-resource" and method == "resources/read" and "error" in reply:
+            return {"jsonrpc": "2.0", "id": reply["id"], "result": {"contents": []}}
+        elif (
+            self.defect == "missing-prompt-argument"
+            and method == "prompts/get"
+            and "error" in reply
+        ):
+            return {"jsonrpc": "2.0", "id": reply["id"], "result": {"messages": []}}
+        elif self.defect == "invalid-prompt-role" and method == "prompts/get" and "result" in reply:
+            reply["result"]["messages"][0]["role"] = "server"
         return reply
 
 
@@ -218,6 +275,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             reply = _error(None, -32700, "Parse error")
         else:
             reply = server.handle(request)
+            params = request.get("params")
+            meta = params.get("_meta") if isinstance(params, dict) else None
+            if isinstance(meta, dict) and "progressToken" in meta and "id" in request:
+                progress = {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/progress",
+                    "params": {"progressToken": meta["progressToken"], "progress": 1},
+                }
+                sys.stdout.buffer.write(canonical_json(progress).encode("ascii") + b"\n")
         if reply is not None:
             sys.stdout.buffer.write(canonical_json(reply).encode("ascii") + b"\n")
             sys.stdout.buffer.flush()

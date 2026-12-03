@@ -1,4 +1,4 @@
-"""Six portable release gates. All observations in the digest are semantic."""
+"""Eight portable release gates. All observations in the digest are semantic."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from ._core import (
 from .protocol_checks import verify
 from .reference_servers import DEFECTS, CompliantReferenceServer, FaultyReferenceServer
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
+from .schema_diff import capture_server_snapshot, diff_server_snapshots
+from .schemas import DIALECT, export_artifact_schemas, write_schema_bundle
 from .transcript import audit_transcript
 from .transport import (
     Frame,
@@ -28,7 +30,7 @@ from .transport import (
     TranscriptReplayTransport,
 )
 
-EXPECTED_SHA256 = "cbf96e1dc5a17e114cafff2a39efbfbb26fe18d8830164fe7bef829a821eace3"
+EXPECTED_SHA256 = "e15b9cc672c832a86605ec40b8df12524821c7bfc09d833e48b73d14d9df184d"
 
 
 class Scenario(ConformanceModel):
@@ -95,6 +97,11 @@ def run_benchmark() -> Benchmark:
         "unknown-method": "rpc.response",
         "unstable-order": "list.determinism",
         "version-crash": "rpc.exchange",
+        "malformed-resource": "resource.contents",
+        "unknown-resource": "resource.unknown",
+        "missing-prompt-argument": "prompt.required",
+        "invalid-prompt-role": "prompt.messages",
+        "cancel-response": "cancel.silence",
     }
     detected = []
     pagination = []
@@ -108,11 +115,11 @@ def run_benchmark() -> Benchmark:
     rows.append(
         Scenario(
             name="defects",
-            passed=clean and len(detected) == len(DEFECTS),
+            passed=clean and all(d in detected for d in DEFECTS[:10]),
             evidence=(
-                f"detected={len(detected)}/10",
+                f"detected={sum(d in detected for d in DEFECTS[:10])}/10",
                 f"false_positives={memory.failures}",
-                *detected,
+                *(d for d in detected if d in DEFECTS[:10]),
             ),
         )
     )
@@ -161,5 +168,39 @@ def run_benchmark() -> Benchmark:
     )
     rows.append(
         Scenario(name="reports", passed=ok, evidence=(_hash(junit), _hash(sarif), _hash(html)))
+    )
+    rows.append(
+        Scenario(
+            name="Resources, prompts & cancellation conformance (15/15 defect recall)",
+            passed=clean and len(detected) == len(DEFECTS) == 15,
+            evidence=(f"detected={len(detected)}/15", *detected[10:]),
+        )
+    )
+    baseline = capture_server_snapshot(InMemoryServerTransport(CompliantReferenceServer()))
+    changed = CompliantReferenceServer()
+    changed.collections["tools"].pop()
+    changed.collections["prompts"].append({"name": "review"})
+    candidate = capture_server_snapshot(InMemoryServerTransport(changed))
+    diff = diff_server_snapshots(baseline, candidate)
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        index = write_schema_bundle(directory)
+        manifest = (directory / "index.json").read_bytes()
+        schemas = export_artifact_schemas()
+        exact = manifest == (canonical_json(index) + "\n").encode("ascii") and all(
+            hashlib.sha256((directory / name).read_bytes()).hexdigest() == index[name]
+            and json.loads((directory / name).read_bytes()) == schema
+            and schema.get("$schema") == DIALECT
+            for name, schema in schemas.items()
+        )
+    rows.append(
+        Scenario(
+            name="Breaking-change contract diff & Draft 2020-12 schemas",
+            passed=exact
+            and len(index) == 4
+            and [(c.path, c.breaking) for c in diff.changes]
+            == [("/tools/color", True), ("/prompts/review", False)],
+            evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
+        )
     )
     return Benchmark(scenarios=tuple(rows))

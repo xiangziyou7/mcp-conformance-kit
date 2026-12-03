@@ -8,9 +8,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ._benchmark import EXPECTED_SHA256, run_benchmark
-from ._core import CheckStatus, SuiteResult, canonical_json
+from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
 from .protocol_checks import verify
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
+from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
+from .schemas import write_schema_bundle
 from .transcript import audit_transcript
 from .transport import StdioSubprocessTransport
 
@@ -56,11 +58,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = commands.add_parser("report")
     report.add_argument("--from-benchmark", required=True, action="store_true")
     report.add_argument("--out", required=True, type=Path)
+    snapshot = commands.add_parser("snapshot-stdio", allow_abbrev=False)
+    snapshot.add_argument("--cmd", required=True, metavar="ARG...")
+    snapshot.add_argument("--out", required=True, type=Path)
+    diff = commands.add_parser("diff-contracts")
+    diff.add_argument("--baseline", required=True, type=Path)
+    diff.add_argument("--candidate", required=True, type=Path)
+    diff.add_argument("--fail-on-breaking", action="store_true")
+    diff.add_argument("--json", action="store_true")
+    export = commands.add_parser("export-schemas")
+    export.add_argument("--out-dir", required=True, type=Path)
 
     command: list[str] = []
-    if tokens[:1] == ["verify-stdio"] and "--cmd" in tokens:
+    if tokens and tokens[0] in ("verify-stdio", "snapshot-stdio") and "--cmd" in tokens:
         start = tokens.index("--cmd") + 1
         options = {"--junit", "--sarif", "--html", "--json", "--relaxed-lifecycle"}
+        if tokens[0] == "snapshot-stdio":
+            options = {"--out"}
         literal = tokens[start : start + 1] == ["--"]
         end = (
             len(tokens)
@@ -76,6 +90,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         tokens[start:end] = ["COMMAND"]
     args = parser.parse_args(tokens)
     try:
+        if args.action == "snapshot-stdio":
+            with StdioSubprocessTransport(command) as transport:
+                contract = capture_server_snapshot(transport)
+            args.out.write_bytes((canonical_json(contract) + "\n").encode("ascii"))
+            print(f"sha256 {contract.fingerprint}")
+            return 0
+        if args.action == "diff-contracts":
+            baseline, candidate = (
+                ServerContractSnapshot.model_validate(decode_object(path.read_bytes()))
+                for path in (args.baseline, args.candidate)
+            )
+            changes = diff_server_snapshots(baseline, candidate)
+            if args.json:
+                print(canonical_json(changes))
+            else:
+                for change in changes.changes:
+                    label = "breaking" if change.breaking else "non-breaking"
+                    print(f"{label} {change.path} {change.description}")
+                print(f"{len(changes.changes)} changes")
+            return int(args.fail_on_breaking and changes.has_breaking)
+        if args.action == "export-schemas":
+            write_schema_bundle(args.out_dir)
+            return 0
         if args.action == "verify-stdio":
             if not command:
                 parser.error("use --cmd followed by a command argument vector")
@@ -100,9 +137,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.out.write_bytes(page.encode("utf-8"))
         else:
             if args.json:
+                scenarios = benchmark.model_dump(mode="json")["scenarios"]
                 print(
                     canonical_json(
-                        {"sha256": benchmark.digest, **benchmark.model_dump(mode="json")}
+                        {
+                            "sha256": benchmark.digest,
+                            "scenarios": scenarios[:6],
+                            "extended_scenarios": scenarios[6:],
+                        }
                     )
                 )
             else:

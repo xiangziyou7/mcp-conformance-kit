@@ -1,4 +1,4 @@
-# mcp-conformance-kit
+# mcp-conformance-kit v0.2.0
 
 [English](README.md)
 
@@ -28,12 +28,17 @@ mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --defect 
 | --- | --- |
 | `mck verify-stdio --cmd PROGRAM ARG... --json` | 输出规范化的 JSON 检查结果、失败数与摘要 |
 | `mck verify-transcript --input session.ndjson --json` | 按记录顺序审计已发生的交互 |
-| `mck benchmark --check --json` | 执行六组发布基准并比对固定摘要 |
+| `mck benchmark --check --json` | 执行八组发布基准并比对固定摘要 |
 | `mck report --from-benchmark --out scorecard.html` | 生成包含内嵌 SVG 的单文件基准报告 |
+| `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | 保存服务端契约快照和 SHA-256 指纹 |
+| `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | 按 JSON Pointer 列出变更，遇破坏性变更返回 1 |
+| `mck export-schemas --out-dir schemas` | 导出四个 Draft 2020-12 模式文件及文件字节摘要索引 |
 
 也可使用完整命令名 `mcp-conformance-kit`。子进程命令按参数数组传递。如果服务端自身需要 `--json` 等同名参数，可先写报告选项，再用 `--cmd --` 引出完整服务端命令。退出码 0 表示已执行检查通过，1 表示契约失败或基准摘要变化，2 表示用法、输入或读写错误。
 
 ## 转录格式与 Python 接口
+
+升级前后分别用 `snapshot-stdio` 启动新会话并保存快照，再用 `diff-contracts` 比较。采集只需初始化并读取清单。比较覆盖工具输入限制、输出保证、资源、提示词参数与能力声明。省略 `--fail-on-breaking` 可仅查看变更。
 
 采用 UTF-8 NDJSON，每行保存一次请求及其对应回复。通知没有回复时使用 JSON null。以下单行文件可直接交给转录审计命令。
 
@@ -57,7 +62,7 @@ print(result.failures, result.digest)
 
 ## 发布验收
 
-六组基准覆盖合规内存服务、真实 stdio 子进程、十种单项缺陷、分页、转录回放和三种报告。检出率与误报数的统计范围是内置参考样本。摘要包含检查证据，排除耗时与主机路径。
+八组基准覆盖内存与 stdio 会话、分页、转录回放、报告序列化、十五种单项缺陷、契约比较与模式文件校验。检出率与误报数的统计范围是内置参考样本。基准 JSON 的 `scenarios` 保留原六项，`extended_scenarios` 包含新增两项。固定摘要按此顺序覆盖全部八项。
 
 ```console
 python -m pip install pytest ruff mypy
@@ -67,6 +72,6 @@ mypy --strict src
 python benchmarks/run_bench.py --check
 ```
 
-CI 矩阵覆盖 Ubuntu、Windows 和 Python 3.11、3.12、3.13。组合式 GitHub Action 接受 JSON 参数数组 `command` 或记录路径 `transcript`，省略两者时运行固定摘要基准。调用前需选择 Python 3.11 或更高版本。
+CI 矩阵覆盖 Ubuntu、Windows 和 Python 3.11、3.12、3.13。组合式 GitHub Action 接受 JSON 参数数组 `command` 或记录路径 `transcript`。将 `snapshot` 与 `command` 一起提供可保存快照，同时指定 `baseline` 和 `candidate` 可检查破坏性变更，使用 `schema-dir` 可导出模式。无输入时运行固定摘要基准。调用前需选择 Python 3.11 或更高版本。
 
 协议范围、传输限制与报告含义见[架构说明](docs/ARCHITECTURE.md)。

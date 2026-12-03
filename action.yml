@@ -1,5 +1,5 @@
 name: MCP contract conformance
-description: Verify a local stdio server, audit a paired transcript, or run the offline release benchmark.
+description: Verify MCP sessions, capture and compare server contracts, or run the v0.2.0 benchmark.
 inputs:
   command:
     description: Local server command as a JSON array of strings.
@@ -8,6 +8,18 @@ inputs:
   transcript:
     description: Path to a paired NDJSON transcript in the checkout.
     required: false
+    default: ""
+  snapshot:
+    description: Write the contract of the server specified by command to this path.
+    default: ""
+  baseline:
+    description: Baseline contract for breaking-change gating.
+    default: ""
+  candidate:
+    description: Candidate contract for breaking-change gating.
+    default: ""
+  schema-dir:
+    description: Directory for the artifact schemas and index.json.
     default: ""
 runs:
   using: composite
@@ -20,18 +32,37 @@ runs:
       env:
         MCK_ARGV: ${{ inputs.command }}
         MCK_TRANSCRIPT: ${{ inputs.transcript }}
+        MCK_SNAPSHOT: ${{ inputs.snapshot }}
+        MCK_BASELINE: ${{ inputs.baseline }}
+        MCK_CANDIDATE: ${{ inputs.candidate }}
+        MCK_SCHEMA_DIR: ${{ inputs.schema-dir }}
       run: |
         import json
         import os
         from mcp_conformance_kit.cli import main
         command = os.environ["MCK_ARGV"]
         path = os.environ["MCK_TRANSCRIPT"]
-        if command and path:
+        snapshot = os.environ["MCK_SNAPSHOT"]
+        baseline = os.environ["MCK_BASELINE"]
+        candidate = os.environ["MCK_CANDIDATE"]
+        schema_dir = os.environ["MCK_SCHEMA_DIR"]
+        if snapshot and not command:
+            raise SystemExit("snapshot requires command")
+        if bool(baseline) != bool(candidate):
+            raise SystemExit("Specify both baseline and candidate")
+        if sum(map(bool, [command, path, baseline, schema_dir])) > 1:
             raise SystemExit("Choose one verification input")
+        if baseline:
+            raise SystemExit(main(["diff-contracts", "--baseline", baseline, "--candidate",
+                                   candidate, "--fail-on-breaking"]))
+        if schema_dir:
+            raise SystemExit(main(["export-schemas", "--out-dir", schema_dir]))
         if command:
             argv = json.loads(command)
             if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
                 raise SystemExit("command requires a nonempty JSON array of strings")
+            if snapshot:
+                raise SystemExit(main(["snapshot-stdio", "--out", snapshot, "--cmd", "--", *argv]))
             raise SystemExit(main(["verify-stdio", "--junit", "junit.xml", "--sarif", "findings.sarif",
                                    "--html", "scorecard.html", "--cmd", "--", *argv]))
         if path:

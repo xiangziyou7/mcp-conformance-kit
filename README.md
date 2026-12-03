@@ -1,4 +1,4 @@
-# mcp-conformance-kit
+# mcp-conformance-kit v0.2.0
 
 [简体中文](README_zh.md)
 
@@ -28,12 +28,17 @@ The active suite **executes advertised tools**. Use a local test server with dis
 | --- | --- |
 | `mck verify-stdio --cmd PROGRAM ARG... --json` | Canonical JSON findings, failure count and SHA-256 |
 | `mck verify-transcript --input session.ndjson --json` | Passive checks for recorded exchanges |
-| `mck benchmark --check --json` | Six release scenarios and comparison with the pinned digest |
+| `mck benchmark --check --json` | Eight release scenarios and comparison with the pinned digest |
 | `mck report --from-benchmark --out scorecard.html` | Standalone HTML benchmark scorecard |
+| `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | Advertised server contract and SHA-256 fingerprint |
+| `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | Changes by JSON Pointer, with exit status 1 for breaking changes |
+| `mck export-schemas --out-dir schemas` | Four Draft 2020-12 schemas and a byte-level SHA-256 index |
 
 The full executable name is `mcp-conformance-kit`. Arguments go directly to the child process. If a child needs a verifier option such as `--json`, place the report options first and pass the entire command after `--cmd --`. Exit status 0 means the performed checks passed, 1 means a contract failure or digest mismatch, and 2 means an input, usage or I/O error.
 
 ## Transcripts and Python API
+
+To gate an upgrade, capture the baseline and candidate in fresh sessions with `snapshot-stdio`, then run `diff-contracts` on the two files. Snapshot capture uses initialization and discovery only. The diff checks input constraints, output guarantees, inventory entries, prompt arguments and capabilities. Omit `--fail-on-breaking` to inspect changes with exit status 0.
 
 Store one JSON object per UTF-8 line. Pair each outgoing request with its incoming response. Use JSON null for notification silence. This one-line file is a complete ping audit.
 
@@ -57,7 +62,7 @@ print(result.failures, result.digest)
 
 ## Release gates
 
-The benchmark compares the compliant in-memory and stdio results, measures detection of ten individual fixture defects, checks pagination failures, replays the session, and validates report serialization. The recall and false-positive counts apply to these fixtures. The digest covers scenario evidence and excludes host paths and timing.
+The benchmark compares in-memory and stdio results, checks pagination, replays a session and validates report serialization. The extended scenarios measure recall across 15 individual fixture defects and check contract changes and schema bundle bytes. JSON consumers can concatenate the original six entries in `scenarios` with the two in `extended_scenarios`. The pinned digest covers all eight in that order. Recall and false-positive counts apply to the supplied fixtures.
 
 ```console
 python -m pip install pytest ruff mypy
@@ -67,6 +72,6 @@ mypy --strict src
 python benchmarks/run_bench.py --check
 ```
 
-CI runs the same digest gate on Ubuntu and Windows with Python 3.11, 3.12 and 3.13. The composite Action accepts a JSON argument vector in `command` or a capture path in `transcript`. With neither input it runs the pinned benchmark. Select Python 3.11+ before calling the Action.
+CI runs the same digest gate on Ubuntu and Windows with Python 3.11, 3.12 and 3.13. The composite Action accepts a JSON argument vector in `command` or a capture path in `transcript`. Supply `snapshot` with `command` to save an inventory, `baseline` and `candidate` together to gate a diff, or `schema-dir` to export schemas. With no input it runs the pinned benchmark. Select Python 3.11+ before calling the Action.
 
 For the supported schema keywords, transport limits, and evidence model, see [Architecture](docs/ARCHITECTURE.md).

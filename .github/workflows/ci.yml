@@ -25,6 +25,9 @@ jobs:
       - run: mypy --strict src
       - run: python benchmarks/run_bench.py --check
       - run: mck benchmark --check
+      - run: mck snapshot-stdio --cmd python -m mcp_conformance_kit.reference_servers --out contract.json
+      - run: mck diff-contracts --baseline contract.json --candidate contract.json --fail-on-breaking
+      - run: mck export-schemas --out-dir schemas
       - run: mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
       - uses: actions/upload-artifact@v4
         if: always()
@@ -34,3 +37,5 @@ jobs:
             junit.xml
             findings.sarif
             scorecard.html
+            contract.json
+            schemas/

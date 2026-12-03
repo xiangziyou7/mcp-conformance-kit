@@ -7,7 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-from ._core import CheckSeverity, CheckStatus, SuiteResult, canonical_json
+from ._core import KIT_VERSION, CheckSeverity, CheckStatus, SuiteResult, canonical_json
 
 _INVALID_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
@@ -49,6 +49,10 @@ def render_sarif_json(result: SuiteResult) -> str:
         "tool": "schema_checks",
         "transcript": "transcript",
         "benchmark": "_benchmark",
+        "resource": "extended_checks",
+        "prompt": "extended_checks",
+        "cancel": "extended_checks",
+        "progress": "extended_checks",
     }
     findings = []
     for row in result.findings:
@@ -77,7 +81,7 @@ def render_sarif_json(result: SuiteResult) -> str:
                     "tool": {
                         "driver": {
                             "name": "mcp-conformance-kit",
-                            "version": "0.1.0",
+                            "version": KIT_VERSION,
                             "rules": [{"id": rule} for rule in rules],
                         }
                     },

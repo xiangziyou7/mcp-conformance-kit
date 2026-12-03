@@ -67,18 +67,34 @@ class TranscriptReplayTransport:
     def __init__(self, path: str | Path, *, max_record_bytes: int = DEFAULT_CAP):
         self._records = transcript_records(Path(path), max_record_bytes)
         self._closed = False
+        self._next: tuple[Frame, Frame | None] | None = None
+
+    def _legacy_initialization(self) -> bool:
+        if self._next is None:
+            try:
+                self._next = next(self._records, None)
+            except (OSError, ValueError, RecursionError):
+                # Let the normal exchange path report an unreadable transcript.
+                self.close()
+                return False
+        if self._next is None or self._next[0].get("method") != "initialize":
+            return False
+        params = self._next[0].get("params")
+        info = params.get("clientInfo") if isinstance(params, dict) else None
+        return info == {"name": "mcp-conformance-kit", "version": "0.1.0"}
 
     def send(self, frame: Frame) -> Frame | None:
         if self._closed:
             raise TransportError("Transport closed")
-        row = next(self._records, None)
+        row = self._next or next(self._records, None)
+        self._next = None
         if row is None or canonical_json(row[0]) != canonical_json(frame):
             self.close()
             raise TransportError("Request does not match the next transcript record")
         return row[1]
 
     def assert_exhausted(self) -> None:
-        if next(self._records, None) is not None:
+        if self._next is not None or next(self._records, None) is not None:
             self.close()
             raise TransportError("Unconsumed transcript records")
 
@@ -164,12 +180,13 @@ class StdioSubprocessTransport:
             if isinstance(item, TransportError):
                 return
 
-    def send(self, frame: Frame) -> Frame | None:
+    def _write(self, *frames: Frame) -> float:
         if self._closed:
             raise TransportError("Transport closed")
-        data = canonical_json(frame).encode("ascii") + b"\n"
-        if len(data) > self.max_frame_bytes:
+        lines = [canonical_json(frame).encode("ascii") + b"\n" for frame in frames]
+        if any(len(line) > self.max_frame_bytes for line in lines):
             raise TransportError("Request exceeds frame byte limit")
+        data = b"".join(lines)
         deadline = time.monotonic() + self.timeout
         failed = threading.Event()
 
@@ -186,6 +203,39 @@ class StdioSubprocessTransport:
             writer.join(max(0, deadline - time.monotonic()))
             if writer.is_alive() or failed.is_set():
                 raise TransportError("Request write failed or expired")
+        except BaseException:
+            self.close()
+            writer.join(self.timeout)
+            raise
+        return deadline
+
+    def cancel_pending(self, request: Frame, cancel: Frame, fence: Frame) -> list[Frame]:
+        """Send cancellation before reading the target's reply, then observe a ping barrier."""
+        deadline = self._write(request, cancel, fence)
+        replies: list[Frame] = []
+        observed_fence = False
+        try:
+            while len(replies) < 4:
+                remaining = deadline - time.monotonic()
+                try:
+                    wait = min(self.notification_wait, remaining) if observed_fence else remaining
+                    item = self._incoming.get(timeout=max(0, wait))
+                except Empty:
+                    if observed_fence and remaining >= self.notification_wait:
+                        break
+                    raise TransportError("Cancellation probe deadline expired") from None
+                if isinstance(item, TransportError):
+                    raise item
+                replies.append(item)
+                observed_fence |= item.get("id") == fence["id"]
+            return replies
+        except BaseException:
+            self.close()
+            raise
+
+    def send(self, frame: Frame) -> Frame | None:
+        deadline = self._write(frame)
+        try:
             remaining = max(0, deadline - time.monotonic())
             notification = (
                 "id" not in frame
@@ -205,7 +255,6 @@ class StdioSubprocessTransport:
             return reply
         except BaseException:
             self.close()
-            writer.join(self.timeout)
             raise
 
     def close(self) -> None:
