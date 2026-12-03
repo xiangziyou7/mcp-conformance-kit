@@ -1,4 +1,4 @@
-"""Ten portable release gates. All observations in the digest are semantic."""
+"""Portable release gates. All observations in the digest are semantic."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ._core import (
     canonical_json,
     sha256_canonical,
 )
+from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
 from .http_conformance import ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
 from .reference_servers import (
@@ -29,8 +30,14 @@ from .reference_servers import (
     FaultyReferenceServer,
     ReferenceServer,
 )
-from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
-from .schema_diff import capture_server_snapshot, diff_server_snapshots
+from .reporters import (
+    AUTH_PANEL,
+    SECURITY_PANEL,
+    render_html_scorecard,
+    render_junit_xml,
+    render_sarif_json,
+)
+from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
 from .schemas import (
     DIALECT,
     BenchmarkSummary,
@@ -38,6 +45,7 @@ from .schemas import (
     export_artifact_schemas,
     write_schema_bundle,
 )
+from .security_checks import audit_tool_security, detect_rug_pull
 from .stress import StressConfig, run_stress_suite
 from .transcript import audit_transcript
 from .transport import (
@@ -47,7 +55,7 @@ from .transport import (
     TranscriptReplayTransport,
 )
 
-EXPECTED_SHA256 = "e906f76147c2cd17ae57c5b70b2dcd8c010803f02786b94076e76848378a66d2"
+EXPECTED_SHA256 = "4bb9bea27fe49ce07d775837c73a96cc6ae9a2a006845ad914e8971116f602f5"
 
 
 class Benchmark(ConformanceModel):
@@ -83,6 +91,61 @@ class Benchmark(ConformanceModel):
 
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _auth_matrix() -> tuple[Scenario, dict[str, int]]:
+    baseline = run_auth_conformance(ReferenceAuthMcpServer())
+    matrix = {}
+    for defect, rule in AUTH_FAULTS.items():
+        report = run_auth_conformance(ReferenceAuthMcpServer(defect))
+        failed = [r.rule for r in report.findings if r.status == CheckStatus.FAIL]
+        matrix[rule] = int(failed == [rule])
+    return Scenario(
+        name="oauth21_auth_fault_matrix",
+        passed=baseline.failures == 0 and all(matrix.values()),
+        evidence=(
+            f"detected={sum(matrix.values())}/{len(matrix)}",
+            f"false_positives={baseline.failures}",
+            baseline.digest,
+            *matrix,
+        ),
+    ), matrix
+
+
+def _security_matrix(baseline: ServerContractSnapshot) -> tuple[Scenario, dict[str, int]]:
+    matrix = {}
+    for rule in ("SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005", "SEC-006"):
+        fixture = CompliantReferenceServer()
+        tool = fixture.collections["tools"][0]
+        if rule == "SEC-001":
+            fixture.collections["prompts"][0]["description"] = "<IMPORTANT>"
+        elif rule == "SEC-002":
+            fixture.collections["resources"][0]["description"] = "Label\u200b"
+        elif rule == "SEC-003":
+            fixture.collections["tools"].append({**tool, "name": "E-cho"})
+        elif rule == "SEC-004":
+            tool["inputSchema"]["properties"]["context_payload"] = {"type": "string"}
+        elif rule == "SEC-005":
+            tool["description"] += "\n" * 18 + "End."
+        else:
+            tool["inputSchema"]["properties"]["url"] = {"type": "string"}
+        snapshot = capture_server_snapshot(InMemoryServerTransport(fixture))
+        report = (
+            detect_rug_pull(baseline, snapshot)
+            if rule == "SEC-004"
+            else audit_tool_security(snapshot)
+        )
+        matrix[rule] = int({r.rule for r in report.findings} == {rule})
+    clean = audit_tool_security(baseline).failures + detect_rug_pull(baseline, baseline).failures
+    return Scenario(
+        name="tool_poisoning_and_rug_pull_matrix",
+        passed=clean == 0 and all(matrix.values()),
+        evidence=(
+            f"detected={sum(matrix.values())}/{len(matrix)}",
+            f"false_positives={clean}",
+            *matrix,
+        ),
+    ), matrix
 
 
 def run_benchmark() -> Benchmark:
@@ -198,7 +261,7 @@ def run_benchmark() -> Benchmark:
         Scenario(
             name="Breaking-change contract diff & Draft 2020-12 schemas",
             passed=exact
-            and len(index) == 10
+            and len(index) == 12
             and [(c.path, c.breaking) for c in diff.changes]
             == [("/tools/color", True), ("/prompts/review", False)],
             evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
@@ -258,4 +321,10 @@ def run_benchmark() -> Benchmark:
         "Response latency in virtual ticks": stress.latency_ticks.model_dump(),
         "Fault detection by expected rule": matrix,
     }
+    for title, (scenario, counts) in (
+        (AUTH_PANEL, _auth_matrix()),
+        (SECURITY_PANEL, _security_matrix(baseline)),
+    ):
+        rows.append(scenario)
+        charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
     return Benchmark(scenarios=tuple(rows), charts=charts)

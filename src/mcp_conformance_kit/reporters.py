@@ -9,6 +9,11 @@ from collections import Counter
 from collections.abc import Mapping
 
 from ._core import KIT_VERSION, CheckSeverity, CheckStatus, SuiteResult, canonical_json
+from .auth_conformance import AuthConformanceReport
+from .security_checks import SecurityAuditReport
+
+AUTH_PANEL = "OAuth 2.1 Auth Conformance Matrix"
+SECURITY_PANEL = "Tool Security / Rug-Pull Audit"
 
 _INVALID_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
@@ -59,7 +64,11 @@ def render_sarif_json(result: SuiteResult) -> str:
     for row in result.findings:
         if row.status != CheckStatus.FAIL:
             continue
-        if row.rule.startswith("HTTP-"):
+        if row.rule.startswith("AUTH-"):
+            module = "auth_conformance"
+        elif row.rule.startswith("SEC-"):
+            module = "security_checks"
+        elif row.rule.startswith("HTTP-"):
             module = "http_conformance"
         elif row.rule.startswith("STRESS-"):
             module = "stress"
@@ -143,6 +152,19 @@ def render_html_scorecard(
         f"<td>{row.status.value}</td><td>{escape(row.message)}</td></tr>"
         for row in result.findings
     )
+    panels = dict(charts or {})
+    if isinstance(result, AuthConformanceReport):
+        panels[AUTH_PANEL] = {
+            f"{row.rule} {row.status.value}": int(row.status == CheckStatus.PASS)
+            for row in result.findings
+        }
+    if isinstance(result, SecurityAuditReport):
+        issues = Counter(row.rule for row in result.findings)
+        panels[SECURITY_PANEL] = {
+            f"SEC-{i:03} findings": issues[f"SEC-{i:03}"]
+            for i in range(1, 7)
+            if i != 4 or result.baseline_fingerprint is not None
+        }
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>MCP conformance</title>'
         "<style>body{font:16px system-ui;max-width:72rem;margin:2rem auto;padding:1rem}"
@@ -153,7 +175,7 @@ def render_html_scorecard(
         '<svg viewBox="0 0 600 18" width="100%" height="18" role="img" aria-label="Check outcomes">'
         + "".join(segments)
         + f"</svg><p>{label} SHA-256 <code>{digest}</code></p>"
-        + "".join(_chart(title, values) for title, values in (charts or {}).items())
+        + "".join(_chart(title, values) for title, values in panels.items())
         + "<table><thead><tr><th>Rule</th><th>Subject</th><th>Status</th><th>Message</th></tr>"
         f"</thead><tbody>{rows}</tbody></table></main></html>"
     )

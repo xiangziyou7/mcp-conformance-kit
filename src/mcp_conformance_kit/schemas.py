@@ -6,7 +6,9 @@ import hashlib
 from pathlib import Path
 
 from ._core import KIT_VERSION, ConformanceFinding, ConformanceModel, SuiteResult, canonical_json
+from .auth_conformance import AuthConformanceReport
 from .schema_diff import ContractDiffReport, ServerContractSnapshot
+from .security_checks import SecurityAuditReport
 from .stress import StressReport
 from .transport import Frame
 
@@ -67,6 +69,8 @@ def export_artifact_schemas() -> dict[str, Frame]:
         ContractDiffReport,
         StressReport,
         BenchmarkSummary,
+        AuthConformanceReport,
+        SecurityAuditReport,
     ):
         filename = model.__name__ + ".schema.json"
         schema = model.model_json_schema()
@@ -95,7 +99,13 @@ def export_artifact_schemas() -> dict[str, Frame]:
     ):
         filename = name + ".schema.json"
         schemas[filename] = {"$schema": DIALECT, "$id": filename, **document, "title": name}
-    for name in ("ConformanceReport", "HttpConformanceReport", "StressReport"):
+    for name in (
+        "ConformanceReport",
+        "HttpConformanceReport",
+        "StressReport",
+        "AuthConformanceReport",
+        "SecurityAuditReport",
+    ):
         fields = schemas[name + ".schema.json"]["properties"]
         fields["failures"] = {"type": "integer", "minimum": 0}
         fields["sha256"] = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
@@ -113,4 +123,12 @@ def write_schema_bundle(out_dir: str | Path) -> dict[str, str]:
         index[name] = hashlib.sha256(data).hexdigest()
     (directory / "index.json").write_bytes((canonical_json(index) + "\n").encode("ascii"))
     (directory / BUNDLE_NAME).write_bytes((canonical_json(schemas) + "\n").encode("ascii"))
+    legacy = directory / "artifact-schemas-1.0.0.json"
+    if not legacy.exists():
+        original = {
+            k: v
+            for k, v in schemas.items()
+            if k not in ("AuthConformanceReport.schema.json", "SecurityAuditReport.schema.json")
+        }
+        legacy.write_bytes((canonical_json(original) + "\n").encode("ascii"))
     return index

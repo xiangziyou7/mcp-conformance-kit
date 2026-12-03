@@ -1,4 +1,4 @@
-"""Run all ten v1.0.0 release scenarios through the installed CLI entry point."""
+"""Run the release scenarios through the installed CLI entry point."""
 
 import sys
 

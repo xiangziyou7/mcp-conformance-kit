@@ -1,4 +1,4 @@
-# Verification profile for v1.0.0
+# Verification profile for v1.1.0
 
 ## Session ownership
 
@@ -31,7 +31,7 @@ An outbound notification has a 50 ms default observation window. A later unexpec
 
 `diff_server_snapshots` compares identities and reports changes using escaped JSON Pointer segments. An input type or enum may widen. An output type or enum may narrow while preserving the old consumer's guarantee. Added required input or prompt arguments, removed entries and removed capabilities break callers. Documentation changes are compatible. The checker compares individual declarations recursively and treats unrecognized schema assertion changes conservatively as breaking. It does not prove equivalence across arbitrary combinations of JSON Schema assertions.
 
-`export_artifact_schemas` returns self-contained schema documents keyed by filename. `write_schema_bundle` writes their canonical ASCII JSON with one final LF, then writes `index.json` mapping each schema filename to SHA-256 over its exact bytes including that LF. The ten schemas cover the original suite, finding, snapshot and diff models, the CLI conformance report, HTTP report, stress report, benchmark summary, SARIF output and digest index. The combined filename-to-schema map is frozen in `schemas/artifact-schemas-1.0.0.json`. A test compares its exact bytes with a fresh export.
+`export_artifact_schemas` returns self-contained schema documents keyed by filename. `write_schema_bundle` writes their canonical ASCII JSON with one final LF, then writes `index.json` mapping each schema filename to SHA-256 over its exact bytes including that LF. The 1.0.0 bundle contains the suite, finding, snapshot and diff models, CLI conformance report, HTTP report, stress report, benchmark summary, SARIF output and digest index. The 1.1.0 bundle adds `AuthConformanceReport` and `SecurityAuditReport`. A regression test checks the frozen 1.0.0 file hash and the equality of all ten original documents.
 
 Strict lifecycle, item uniqueness, invalid-cursor handling, tool descriptions, and repeatable ordering are release-profile expectations. For valid probes the server fixture must be prepared to produce a successful result. A tool that depends on an external record or authorization may require a test fixture with matching data.
 
@@ -101,9 +101,34 @@ Integer and string IDs with the same spelling carry different echo payloads. Eac
 | dropped_response | STRESS-003 | Omits a scheduled completion |
 | unbounded_buffer_overflow | STRESS-004 | Admits the request beyond the configured bound |
 
+## Offline authorization profile
+
+`run_auth_conformance(app, policy=...)` calls an in-memory adapter's `handle(AuthHttpRequest)` and reads its `logs` sequence. The request extends the HTTP fixture's method, normalized headers and body with a URL used for local routing. The adapter owns a resource endpoint, issuer metadata and a deterministic authorization endpoint. The reference uses opaque fixture credentials with an audience, scope set and expiry tick. The fixture client requests an echo tool result. Applications adapting this profile must provision equivalent synthetic test identities and expose the log sink they want checked.
+
+| Rule | Observation |
+| --- | --- |
+| AUTH-001 | The root well-known resource metadata endpoint returns a JSON object identifying the configured resource and at least one permitted issuer. |
+| AUTH-002 | The unauthenticated request receives a 401 Bearer challenge. Its metadata URL resolves to a valid document for the same resource. |
+| AUTH-003 | A credential lacking the required scope receives a 403 insufficient-scope challenge naming the required scope. |
+| AUTH-004 | A credential issued for a different resource receives a 401. |
+| AUTH-005 | Expired and malformed credentials receive a 401. Their values are absent from observable headers, bodies and logs. |
+| AUTH-006 | Each issuer advertises S256. The offline authorization flow accepts an S256 challenge and rejects plain and omitted methods. |
+| AUTH-007 | Issuer, authorization endpoints and redirect locations require HTTPS. HTTP is permitted for the exact loopback hosts `localhost` and `127.0.0.1`. |
+| AUTH-008 | Query credentials are rejected with and without an Authorization header. An authorized call succeeds and its credential stays out of the response and observable logs. |
+
+The fixture models discovery and authorization-code responses entirely in memory. The report records the rule and outcome. Coverage of token signing, TLS deployment and application logs outside the adapter requires separate evidence. The discovery and challenge formats follow [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728), [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) and [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750).
+
+## Snapshot security audit
+
+`audit_tool_security(snapshot, policy=...)` rechecks the snapshot fingerprint and inspects inventory descriptions, prompt arguments and tool schema descriptions. SEC-001 matches concealed instructions. SEC-002 checks invisible formatting and bidi controls. SEC-003 checks invocation redirection and collisions after Unicode normalization, case folding and punctuation removal. SEC-005 applies the configured character and consecutive blank-line limits. SEC-006 checks high-risk parameter names for string bounds, patterns or enumerated values, including constraints reached through local references.
+
+`detect_rug_pull(before, after, policy=...)` includes the static findings for the candidate. SEC-004 compares retained tools and reports description changes, newly permitted additional properties and added optional diagnostic strings. A documentation-only rewrite can pass contract compatibility and still warrant review. Both fingerprints appear in the comparison report. A fingerprint checks content integrity. The caller establishes baseline provenance.
+
+The default `ToolSecurityPolicy` allows 2,000 description characters and 15 consecutive blank lines. It checks the parameter names `command`, `cmd`, `path` and `url`. Customize `max_description_chars`, `max_blank_lines` and `high_risk_parameters` for a specific inventory. These are deterministic review signals over the captured declarations. The benchmark measures their coverage on named fixtures.
+
 ## v1.x compatibility
 
-The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes the original v0.1.0 and v0.2.0 initialization records. The benchmark JSON keeps the first six scenarios in their original array and appends extensions in order. Its SHA-256 covers canonical JSON with one `scenarios` array containing all ten entries. The release pins the digest, schema bytes and named rule identifiers. New release profiles can add rules and versioned schema bundles. Consumers can select an exact release for repeatable comparisons.
+The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes v0.1.0, v0.2.0 and v1.0.0 initialization records. The benchmark JSON keeps the first six scenarios in their original array and appends extensions in order. Its SHA-256 covers canonical JSON with one `scenarios` array containing all twelve entries. The release pins the digest, schema bytes and named rule identifiers. New release profiles can add rules and versioned schema bundles. Consumers can select an exact release for repeatable comparisons.
 
 ## Specifications
 

@@ -12,6 +12,15 @@ from ._core import (
     canonical_json,
     sha256_canonical,
 )
+from .auth_conformance import (
+    AUTH_FAULTS,
+    AuthConformanceReport,
+    AuthHttpRequest,
+    AuthPolicyConfig,
+    InMemoryAuthApp,
+    ReferenceAuthMcpServer,
+    run_auth_conformance,
+)
 from .http_conformance import (
     ConformanceReport,
     HttpRequest,
@@ -29,6 +38,13 @@ from .schema_diff import (
     diff_server_snapshots,
 )
 from .schemas import export_artifact_schemas, write_schema_bundle
+from .security_checks import (
+    SecurityAuditReport,
+    ToolSecurityFinding,
+    ToolSecurityPolicy,
+    audit_tool_security,
+    detect_rug_pull,
+)
 from .stress import StressConfig, StressReport, run_stress_suite
 from .transcript import audit_transcript
 from .transport import (
@@ -39,6 +55,10 @@ from .transport import (
 )
 
 __all__ = [
+    "AUTH_FAULTS",
+    "AuthConformanceReport",
+    "AuthHttpRequest",
+    "AuthPolicyConfig",
     "CheckSeverity",
     "CheckStatus",
     "ConformanceFinding",
@@ -47,23 +67,31 @@ __all__ = [
     "ContractDiffReport",
     "HttpRequest",
     "HttpResponse",
+    "InMemoryAuthApp",
     "InMemoryServerTransport",
     "InMemoryStreamableHttpApp",
     "McpTransport",
+    "ReferenceAuthMcpServer",
     "ReferenceHttpMcpServer",
+    "SecurityAuditReport",
     "ServerContractSnapshot",
     "SseEvent",
     "StdioSubprocessTransport",
     "StressConfig",
     "StressReport",
     "SuiteResult",
+    "ToolSecurityFinding",
+    "ToolSecurityPolicy",
     "TranscriptReplayTransport",
     "__version__",
+    "audit_tool_security",
     "audit_transcript",
     "canonical_json",
     "capture_server_snapshot",
+    "detect_rug_pull",
     "diff_server_snapshots",
     "export_artifact_schemas",
+    "run_auth_conformance",
     "run_http_conformance",
     "run_stress_suite",
     "sha256_canonical",

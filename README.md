@@ -1,6 +1,6 @@
-# mcp-conformance-kit v1.0.0
+# mcp-conformance-kit v1.1.0
 
-[简体中文](README_zh.md)
+[简体中文](README.zh-CN.md)
 
 Run a reproducible contract check against a local Model Context Protocol server. The verifier negotiates a session, walks advertised collections, calls tools with schema-derived inputs, and reports the exact exchange that failed. A recorded session can also be audited offline.
 
@@ -30,13 +30,21 @@ The active suite **executes advertised tools**. Use a local test server with dis
 | `mck verify-transcript --input session.ndjson --json` | Passive checks for recorded exchanges |
 | `mck check-http --json` | Streamable HTTP and SSE findings for the in-memory reference app |
 | `mck stress --seed 7 --requests 64 --max-in-flight 8 --json` | Typed ID correlation, queue admission and virtual latency percentiles |
-| `mck benchmark --check --json` | Ten release scenarios and comparison with the pinned digest |
+| `mck check-auth --server compliant --json` | Eight offline OAuth authorization checks |
+| `mck audit-security --snapshot candidate.json --baseline baseline.json --json` | Static tool security findings and changes since a trusted snapshot |
+| `mck benchmark --check --json` | Twelve release scenarios and comparison with the pinned digest |
 | `mck report --from-benchmark --out scorecard.html` | Standalone HTML benchmark scorecard |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | Advertised server contract and SHA-256 fingerprint |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | Changes by JSON Pointer, with exit status 1 for breaking changes |
-| `mck export-schemas --out-dir schemas` | Ten Draft 2020-12 schemas, their SHA-256 index and the frozen release bundle |
+| `mck export-schemas --out-dir schemas` | Twelve Draft 2020-12 schemas, their SHA-256 index and both versioned bundles |
 
 The full executable name is `mcp-conformance-kit`. Arguments go directly to the child process. If a child needs a verifier option such as `--json`, place the report options first and pass the entire command after `--cmd --`. Exit status 0 means the performed checks passed, 1 means a contract failure or digest mismatch, and 2 means an input, usage or I/O error.
+
+## Authorization and tool security
+
+`mck check-auth` exercises a synthetic resource server and authorization server in memory. The eight rules cover metadata discovery, bearer challenges, scope and audience enforcement, token expiry, S256 downgrade rejection, secure URI handling and token disclosure. Compare the default result with `mck check-auth --server faulty_scope --json` to see AUTH-003 fail. Supply a socket-free adapter to `run_auth_conformance` to exercise another implementation of this profile.
+
+Capture a contract with `snapshot-stdio`, then pass the file to `audit-security --snapshot`. The audit reads descriptions and schema declarations. Findings identify the affected field by JSON Pointer. Add `--baseline` to check retained tools for rewritten descriptions, widened inputs and newly added diagnostic parameters. Keep the baseline from a trusted release. A fingerprint detects changes to the captured contents. Both commands accept `--html`, `--junit` and `--sarif`.
 
 ## Transcripts and Python API
 
@@ -64,7 +72,7 @@ print(result.failures, result.digest)
 
 ## Release gates
 
-The benchmark compares in-memory and stdio results, checks pagination, replays a session and validates report serialization. Four extended scenarios cover resources and prompts, contract changes and schemas, HTTP session and event replay, and concurrent echo calls. Each of the 20 named fixture faults must produce its assigned rule. Concatenate the original six entries in `scenarios` with the four in `extended_scenarios` to reproduce the pinned digest over the complete scenario list.
+The benchmark compares in-memory and stdio results, checks pagination, replays a session and validates report serialization. Six extended scenarios cover resources and prompts, contract changes and schemas, HTTP session and event replay, concurrent echo calls, OAuth authorization and tool security. The original 20-fault matrix is followed by eight targeted authorization faults and six security fixtures. Concatenate `scenarios` and `extended_scenarios` to reproduce the pinned digest over all twelve entries.
 
 To check your own offline HTTP adapter, pass an object implementing `handle(HttpRequest) -> HttpResponse` to `run_http_conformance(app)`. The SSE fixture provides a finite stream of at least three messages for the reconnect check. Use `mck check-http --defect replay_inclusive` to observe a duplicate on reconnect. The stress fixture accepts pending requests up to its configured limit and delivers responses in seeded virtual-time order. Use `mck stress --defect swapped_response_id --json` to inspect the correlation finding. Both commands also accept `--junit`, `--sarif` and `--html`.
 
@@ -72,8 +80,9 @@ To check your own offline HTTP adapter, pass an object implementing `handle(Http
 python -m pip install pytest ruff mypy
 python -m pytest -q
 ruff check src tests benchmarks
+ruff format --check src tests benchmarks
 mypy --strict src
-python benchmarks/run_bench.py --check
+python benchmarks/run_suite.py --check
 ```
 
 CI runs the same digest gate on Ubuntu and Windows with Python 3.11, 3.12 and 3.13. The composite Action accepts a JSON argument vector in `command` or a capture path in `transcript`. Supply `snapshot` with `command` to save an inventory, `baseline` and `candidate` together to gate a diff, or `schema-dir` to export schemas. With no input it runs the pinned benchmark. Select Python 3.11+ before calling the Action.

@@ -9,15 +9,21 @@ from pathlib import Path
 
 from ._benchmark import EXPECTED_SHA256, run_benchmark
 from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
+from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
 from .http_conformance import HTTP_FAULTS, ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
 from .reference_servers import STRESS_FAULTS, ReferenceServer
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
 from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
 from .schemas import write_schema_bundle
+from .security_checks import SecurityAuditReport, audit_tool_security, detect_rug_pull
 from .stress import StressConfig, StressReport, run_stress_suite
 from .transcript import audit_transcript
 from .transport import StdioSubprocessTransport
+
+
+def _read_contract(path: Path) -> ServerContractSnapshot:
+    return ServerContractSnapshot.model_validate(decode_object(path.read_bytes()))
 
 
 def _show(result: SuiteResult, as_json: bool) -> None:
@@ -35,7 +41,14 @@ def _show(result: SuiteResult, as_json: bool) -> None:
         for row in result.findings:
             if row.status != CheckStatus.PASS:
                 print(f"{row.status.value} {row.rule} [{row.subject}] {row.message}")
-        print(f"{len(result.findings)} checks, {result.failures} failed, sha256 {result.digest}")
+        if isinstance(result, SecurityAuditReport):
+            print(
+                f"{result.failures} security findings, snapshot {result.fingerprint}, sha256 {result.digest}"
+            )
+        else:
+            print(
+                f"{len(result.findings)} checks, {result.failures} failed, sha256 {result.digest}"
+            )
         if isinstance(result, StressReport):
             stats = result.latency_ticks
             print(
@@ -62,15 +75,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     http = commands.add_parser("check-http")
     http.add_argument("--defect", choices=HTTP_FAULTS)
+    auth = commands.add_parser("check-auth")
+    auth.add_argument("--server", choices=("compliant", *AUTH_FAULTS), default="compliant")
+    security = commands.add_parser("audit-security")
+    security.add_argument("--snapshot", required=True, type=Path)
+    security.add_argument("--baseline", type=Path)
     stress = commands.add_parser("stress")
     stress.add_argument("--defect", choices=STRESS_FAULTS)
     defaults = StressConfig()
     stress.add_argument("--seed", type=int, default=defaults.seed)
     stress.add_argument("--requests", type=int, default=defaults.requests)
     stress.add_argument("--max-in-flight", type=int, default=defaults.max_in_flight)
-    for subcommand in (http, stress):
+    for subcommand in (http, stress, auth, security):
         subcommand.add_argument("--json", action="store_true")
-    for subcommand in (stdio, http, stress):
+    for subcommand in (stdio, http, stress, auth, security):
         for option in ("junit", "sarif", "html"):
             subcommand.add_argument("--" + option, type=Path)
     replay = commands.add_parser("verify-transcript")
@@ -121,10 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"sha256 {contract.fingerprint}")
             return 0
         if args.action == "diff-contracts":
-            baseline, candidate = (
-                ServerContractSnapshot.model_validate(decode_object(path.read_bytes()))
-                for path in (args.baseline, args.candidate)
-            )
+            baseline, candidate = _read_contract(args.baseline), _read_contract(args.candidate)
             changes = diff_server_snapshots(baseline, candidate)
             if args.json:
                 print(canonical_json(changes))
@@ -137,9 +152,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.action == "export-schemas":
             write_schema_bundle(args.out_dir)
             return 0
-        if args.action in ("verify-stdio", "check-http", "stress"):
+        if args.action in ("verify-stdio", "check-http", "stress", "check-auth", "audit-security"):
             result: SuiteResult
-            if args.action == "check-http":
+            if args.action == "check-auth":
+                result = run_auth_conformance(ReferenceAuthMcpServer(args.server))
+            elif args.action == "audit-security":
+                candidate = _read_contract(args.snapshot)
+                result = (
+                    audit_tool_security(candidate)
+                    if args.baseline is None
+                    else detect_rug_pull(_read_contract(args.baseline), candidate)
+                )
+            elif args.action == "check-http":
                 result = run_http_conformance(ReferenceHttpMcpServer(args.defect))
             elif args.action == "stress":
                 config = StressConfig(

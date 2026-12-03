@@ -154,6 +154,8 @@ def test_schema_bundle_bytes(tmp_path):
             "BenchmarkSummary",
             "SarifSummary",
             "SchemaIndex",
+            "AuthConformanceReport",
+            "SecurityAuditReport",
         )
     }
     assert set(docs) == expected
@@ -167,7 +169,7 @@ def test_schema_bundle_bytes(tmp_path):
         assert schema["additionalProperties"] is False
     manifest = (canonical_json(index) + "\n").encode("ascii")
     assert (tmp_path / "index.json").read_bytes() == manifest
-    name = "artifact-schemas-1.0.0.json"
+    name = "artifact-schemas-1.1.0.json"
     frozen = (Path(__file__).resolve().parents[1] / "schemas" / name).read_bytes()
     assert (tmp_path / name).read_bytes() == frozen == (canonical_json(docs) + "\n").encode("ascii")
     assert main(["export-schemas", "--out-dir", str(tmp_path)]) == 0
@@ -251,11 +253,11 @@ def test_failed_snapshot_preserves_previous_artifact(tmp_path):
     assert path.read_bytes() == b"previous snapshot"
 
 
-def test_benchmark_wire_format_covers_all_ten(capsys):
+def test_benchmark_wire_format_covers_all_scenarios(capsys):
     assert main(["benchmark", "--json", "--check"]) == 0
     output = json.loads(capsys.readouterr().out)
     scenarios = output["scenarios"] + output["extended_scenarios"]
-    assert len(scenarios) == 10 and all(s["passed"] for s in scenarios)
+    assert len(scenarios) == 12 and all(s["passed"] for s in scenarios)
     assert "detected=15/15" in scenarios[6]["evidence"]
     assert "detected=20/20" in scenarios[9]["evidence"]
     assert sha256_canonical({"scenarios": scenarios}) == output["sha256"]

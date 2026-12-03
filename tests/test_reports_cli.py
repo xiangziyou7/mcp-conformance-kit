@@ -74,11 +74,13 @@ def test_cli_benchmark_and_scorecard(tmp_path, capsys):
     page = path.read_text(encoding="utf-8")
     doc.feed(page)
     assert page.isascii() and "http://" not in page and "https://" not in page
-    assert doc.tags.count("svg") == 6 and "script" not in doc.tags
+    assert doc.tags.count("svg") == 8 and "script" not in doc.tags
     assert {
         "HTTP and SSE rules passed",
         "Response latency in virtual ticks",
         "Fault detection by expected rule",
+        "OAuth 2.1 Auth Conformance Matrix",
+        "Tool Security / Rug-Pull Audit",
         "swapped_response_id / STRESS-002",
     } <= set(doc.values)
     assert "defects" in doc.values

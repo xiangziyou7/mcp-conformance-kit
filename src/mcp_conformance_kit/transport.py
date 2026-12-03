@@ -81,7 +81,7 @@ class TranscriptReplayTransport:
             return KIT_VERSION
         params = self._next[0].get("params")
         info = params.get("clientInfo") if isinstance(params, dict) else None
-        for version in ("0.1.0", "0.2.0"):
+        for version in ("0.1.0", "0.2.0", "1.0.0"):
             if info == {"name": "mcp-conformance-kit", "version": version}:
                 return version
         return KIT_VERSION
