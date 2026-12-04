@@ -2,6 +2,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from mcp_conformance_kit import (
     InMemoryServerTransport,
     TranscriptReplayTransport,
@@ -34,16 +36,17 @@ def test_frozen_legacy_bytes_and_individual_schemas(tmp_path):
     ).read_bytes()
 
 
-def test_exact_replay_with_v100_initialize(tmp_path):
+@pytest.mark.parametrize("version", ["1.0.0", "1.2.0"])
+def test_exact_replay_with_previous_initialize(tmp_path, version):
     server = CompliantReferenceServer()
     records = []
 
     def record(frame):
         if frame.get("method") == "initialize":
-            frame["params"]["clientInfo"]["version"] = "1.0.0"
+            frame["params"]["clientInfo"]["version"] = version
         reply = server(frame)
         if frame.get("method") == "initialize" and "result" in reply:
-            reply["result"]["serverInfo"]["version"] = "1.0.0"
+            reply["result"]["serverInfo"]["version"] = version
         records.append(canonical_json({"request": frame, "response": reply}))
         return reply
 

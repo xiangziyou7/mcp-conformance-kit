@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0]
+
+- Added `mck check-resources --trace resources_trace.json [--out report.json]` and the Python trace, verifier and reference fixtures. Ten offline rules (`RES-001` through `RES-010`) cover resources, subscriptions, prompts and embedded content.
+- Integrated the TEX #11 Best-of-2 hybrid after 2x2 cross-verification. The two candidate suites cover URI decoding, exclusive reply fields, rejected unadvertised methods and the shape of rejected read requests. The reconciled suites accept an empty resource capability and require a string when a pagination cursor is present.
+- Added S15 for eight resource and subscription faults and S16 for two prompt and content faults. The 1.3.0 profile contains sixteen benchmark scenarios and sixteen artifact schemas. Earlier benchmark profiles retain their pinned digests and the three previous schema bundles retain their published bytes.
+- Added exact replay of sessions captured with the 1.2.0 client.
+
 ## [1.2.0]
 
 - Added `mck check-extensions --trace trace.json [--out report.json]` and a Python verifier for ordered sampling, elicitation and roots observations.

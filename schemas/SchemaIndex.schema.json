@@ -1,0 +1,1 @@
+{"$id":"SchemaIndex.schema.json","$schema":"https://json-schema.org/draft/2020-12/schema","additionalProperties":false,"minProperties":1,"patternProperties":{"^[A-Za-z]+\\.schema\\.json$":{"pattern":"^[a-f0-9]{64}$","type":"string"}},"title":"SchemaIndex","type":"object"}

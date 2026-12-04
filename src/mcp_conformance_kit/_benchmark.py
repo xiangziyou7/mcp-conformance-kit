@@ -7,7 +7,9 @@ import json
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 from pydantic import Field
 
@@ -42,6 +44,11 @@ from .reporters import (
     render_junit_xml,
     render_sarif_json,
 )
+from .resources_conformance import (
+    RESOURCE_FAULTS,
+    check_resources_conformance,
+    reference_resources_trace,
+)
 from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
 from .schemas import (
     DIALECT,
@@ -61,7 +68,8 @@ from .transport import (
 )
 
 EXPECTED_SHA256 = "4bb9bea27fe49ce07d775837c73a96cc6ae9a2a006845ad914e8971116f602f5"
-RELEASE_SHA256 = "431666331d15ee988ea12d766f0d5d53356917c14bc309840b439888874ea21b"
+RELEASE_120_SHA256 = "431666331d15ee988ea12d766f0d5d53356917c14bc309840b439888874ea21b"
+RELEASE_SHA256 = "189118f19c2f8ba9702a3f94e7c72729c811542723ff6aab0478aa98945e452e"
 
 
 class Benchmark(ConformanceModel):
@@ -154,12 +162,21 @@ def _security_matrix(baseline: ServerContractSnapshot) -> tuple[Scenario, dict[s
     ), matrix
 
 
-def _extension_matrix(name: str, rules: tuple[str, ...]) -> tuple[Scenario, dict[str, int]]:
-    baseline = run_extensions_conformance(reference_extensions_trace())
+_Rule = TypeVar("_Rule", bound=str)
+_Trace = TypeVar("_Trace")
+
+
+def _trace_matrix(
+    name: str,
+    rules: tuple[_Rule, ...],
+    fixture: Callable[[_Rule | None], _Trace],
+    check: Callable[[_Trace], SuiteResult],
+) -> tuple[Scenario, dict[str, int]]:
+    baseline = check(fixture(None))
     covered = {row.rule for row in baseline.findings if row.status == CheckStatus.PASS}
-    matrix = {}
+    matrix: dict[str, int] = {}
     for rule in rules:
-        report = run_extensions_conformance(reference_extensions_trace(rule))
+        report = check(fixture(rule))
         failed = [row.rule for row in report.findings if row.status == CheckStatus.FAIL]
         matrix[rule] = int(failed == [rule])
     return Scenario(
@@ -289,7 +306,7 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
         Scenario(
             name="Breaking-change contract diff & Draft 2020-12 schemas",
             passed=exact
-            and len(index) == (14 if profile == "1.2.0" else 12)
+            and len(index) == (16 if profile == "1.3.0" else 14 if profile == "1.2.0" else 12)
             and [(c.path, c.breaking) for c in diff.changes]
             == [("/tools/color", True), ("/prompts/review", False)],
             evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
@@ -355,7 +372,7 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
     ):
         rows.append(scenario)
         charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
-    if profile == "1.2.0":
+    if profile in ("1.2.0", "1.3.0"):
         for title, name, extension_rules in (
             (
                 "Sampling and elicitation",
@@ -364,7 +381,27 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
             ),
             ("Roots", "S14_roots_capability_and_prefix_boundary", EXTENSION_FAULTS[7:]),
         ):
-            scenario, counts = _extension_matrix(name, extension_rules)
+            scenario, counts = _trace_matrix(
+                name, extension_rules, reference_extensions_trace, run_extensions_conformance
+            )
+            rows.append(scenario)
+            charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
+    if profile == "1.3.0":
+        for title, name, resource_rules in (
+            (
+                "Resources and subscriptions",
+                "S15_resources_and_subscriptions_conformance",
+                RESOURCE_FAULTS[:8],
+            ),
+            (
+                "Prompts and content",
+                "S16_prompts_and_content_conformance",
+                RESOURCE_FAULTS[8:],
+            ),
+        ):
+            scenario, counts = _trace_matrix(
+                name, resource_rules, reference_resources_trace, check_resources_conformance
+            )
             rows.append(scenario)
             charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
     return Benchmark(scenarios=tuple(rows), charts=charts)

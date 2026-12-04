@@ -1,4 +1,4 @@
-# Verification profile for v1.2.0
+# Verification profile for v1.3.0
 
 ## Session ownership
 
@@ -128,9 +128,9 @@ The default `ToolSecurityPolicy` allows 2,000 description characters and 15 cons
 
 ## v1.x compatibility
 
-The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes v0.1.0, v0.2.0, v1.0.0 and v1.1.0 initialization records. The benchmark keeps the first six scenarios in their original array. Its SHA-256 covers canonical JSON with one `scenarios` array containing all entries in order. The 1.1.0 profile retains twelve entries and its original digest. The release script runs the fourteen-entry 1.2.0 profile.
+The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes v0.1.0, v0.2.0, v1.0.0, v1.1.0 and v1.2.0 initialization records. The benchmark keeps the first six scenarios in their original array. Its SHA-256 covers canonical JSON with one `scenarios` array containing all entries in order. The 1.1.0 and 1.2.0 profiles retain their pinned twelve- and fourteen-entry digests. The release script runs the sixteen-entry 1.3.0 profile.
 
-For the new schema bundle use `export_artifact_schemas(profile="1.2.0")` or `write_schema_bundle(directory, profile="1.2.0")`. This adds `ExtensionsTrace.schema.json` and `ExtensionsConformanceReport.schema.json`. The default export still produces the 1.1.0 index. The versioned bundles can coexist in the same directory.
+Use `export_artifact_schemas(profile="1.3.0")` or `write_schema_bundle(directory, profile="1.3.0")` for the sixteen schemas. The 1.2.0 profile added `ExtensionsTrace.schema.json` and `ExtensionsConformanceReport.schema.json`. The 1.3.0 profile adds `ResourcesTrace.schema.json` and `ResourcesConformanceReport.schema.json`. The default export produces the 1.1.0 index. The versioned bundles can coexist in the same directory.
 
 ## Offline client extensions
 

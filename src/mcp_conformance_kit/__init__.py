@@ -38,6 +38,15 @@ from .http_conformance import (
     run_http_conformance,
 )
 from .protocol_checks import verify
+from .resources_conformance import (
+    RESOURCE_FAULTS,
+    ResourceRuleCode,
+    ResourcesConformanceReport,
+    ResourcesTrace,
+    ResourceTraceEvent,
+    check_resources_conformance,
+    reference_resources_trace,
+)
 from .schema_diff import (
     ContractDiffReport,
     ServerContractSnapshot,
@@ -64,6 +73,7 @@ from .transport import (
 __all__ = [
     "AUTH_FAULTS",
     "EXTENSION_FAULTS",
+    "RESOURCE_FAULTS",
     "AuthConformanceReport",
     "AuthHttpRequest",
     "AuthPolicyConfig",
@@ -83,6 +93,10 @@ __all__ = [
     "McpTransport",
     "ReferenceAuthMcpServer",
     "ReferenceHttpMcpServer",
+    "ResourceRuleCode",
+    "ResourceTraceEvent",
+    "ResourcesConformanceReport",
+    "ResourcesTrace",
     "SecurityAuditReport",
     "ServerContractSnapshot",
     "SseEvent",
@@ -98,10 +112,12 @@ __all__ = [
     "audit_transcript",
     "canonical_json",
     "capture_server_snapshot",
+    "check_resources_conformance",
     "detect_rug_pull",
     "diff_server_snapshots",
     "export_artifact_schemas",
     "reference_extensions_trace",
+    "reference_resources_trace",
     "run_auth_conformance",
     "run_extensions_conformance",
     "run_http_conformance",

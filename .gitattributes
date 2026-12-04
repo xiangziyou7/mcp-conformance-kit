@@ -1,2 +1,3 @@
-schemas/artifact-schemas-*.json text eol=lf
+schemas/*.json text eol=lf
+tests/test_resources_conformance_cand_*.py text eol=lf
 benchmarks/expected_results.json text eol=lf

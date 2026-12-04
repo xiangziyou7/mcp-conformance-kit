@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from ._benchmark import EXPECTED_SHA256, RELEASE_SHA256, run_benchmark
+from ._benchmark import EXPECTED_SHA256, RELEASE_120_SHA256, RELEASE_SHA256, run_benchmark
 from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
 from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
 from .extensions_conformance import run_extensions_conformance
@@ -17,6 +17,7 @@ from .http_conformance import HTTP_FAULTS, ReferenceHttpMcpServer, run_http_conf
 from .protocol_checks import verify
 from .reference_servers import STRESS_FAULTS, ReferenceServer
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
+from .resources_conformance import check_resources_conformance
 from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
 from .schemas import PROFILES, write_schema_bundle
 from .security_checks import SecurityAuditReport, audit_tool_security, detect_rug_pull
@@ -80,9 +81,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     http.add_argument("--defect", choices=HTTP_FAULTS)
     auth = commands.add_parser("check-auth")
     auth.add_argument("--server", choices=("compliant", *AUTH_FAULTS), default="compliant")
-    extensions = commands.add_parser("check-extensions")
-    extensions.add_argument("--trace", required=True, type=Path)
-    extensions.add_argument("--out", type=Path)
+    for name in ("check-extensions", "check-resources"):
+        trace_parser = commands.add_parser(name)
+        trace_parser.add_argument("--trace", required=True, type=Path)
+        trace_parser.add_argument("--out", type=Path)
     security = commands.add_parser("audit-security")
     security.add_argument("--snapshot", required=True, type=Path)
     security.add_argument("--baseline", type=Path)
@@ -160,19 +162,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.action == "export-schemas":
             write_schema_bundle(args.out_dir, profile=args.profile)
             return 0
-        if args.action == "check-extensions":
+        if args.action in ("check-extensions", "check-resources"):
+            trace = decode_object(args.trace.read_bytes())
             try:
-                extension_report = run_extensions_conformance(
-                    decode_object(args.trace.read_bytes())
+                trace_report = (
+                    check_resources_conformance(trace)
+                    if args.action == "check-resources"
+                    else run_extensions_conformance(trace)
                 )
             except ValidationError:
-                raise ValueError("Invalid extensions trace structure") from None
-            document = canonical_json(extension_report.as_document()) + "\n"
+                kind = args.action.removeprefix("check-")
+                raise ValueError(f"Invalid {kind} trace structure") from None
+            document = canonical_json(trace_report.as_document()) + "\n"
             if args.out is None:
                 sys.stdout.write(document)
             else:
                 args.out.write_bytes(document.encode("ascii"))
-            return int(extension_report.failures > 0)
+            return int(trace_report.failures > 0)
         if args.action in ("verify-stdio", "check-http", "stress", "check-auth", "audit-security"):
             result: SuiteResult
             if args.action == "check-auth":
@@ -224,7 +230,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for item in benchmark.scenarios:
                     print(f"{'pass' if item.passed else 'fail'} {item.name}")
                 print(f"sha256 {benchmark.digest}")
-            expected = RELEASE_SHA256 if args.profile == "1.2.0" else EXPECTED_SHA256
+            expected = {
+                "1.1.0": EXPECTED_SHA256,
+                "1.2.0": RELEASE_120_SHA256,
+                "1.3.0": RELEASE_SHA256,
+            }[args.profile]
             if args.check and benchmark.digest != expected:
                 print(f"Benchmark drift. Expected {expected}", file=sys.stderr)
                 return 1

@@ -1,4 +1,4 @@
-# mcp-conformance-kit v1.2.0
+# mcp-conformance-kit v1.3.0
 
 [简体中文](README.zh-CN.md)
 
@@ -11,7 +11,7 @@ Python 3.11+ · Apache-2.0 · Pydantic v2 · No MCP SDK, HTTP client, or externa
 ```console
 python -m pip install .
 mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
-mck benchmark --profile 1.2.0 --check
+mck benchmark --profile 1.3.0 --check
 ```
 
 To see a failing contract, run the same verifier with the fixture below. The report identifies the missing text field in a tool result.
@@ -33,11 +33,12 @@ The active suite **executes advertised tools**. Use a local test server with dis
 | `mck check-auth --server compliant --json` | Eight offline OAuth authorization checks |
 | `mck audit-security --snapshot candidate.json --baseline baseline.json --json` | Static tool security findings and changes since a trusted snapshot |
 | `mck check-extensions --trace trace.json --out report.json` | Sampling, form elicitation and roots findings for one captured session |
-| `mck benchmark --profile 1.2.0 --check --json` | Fourteen scenarios compared with the pinned release digest |
-| `mck report --profile 1.2.0 --from-benchmark --out scorecard.html` | Standalone HTML scorecard including both extension matrices |
+| `mck check-resources --trace resources_trace.json --out report.json` | Check ordered resource, subscription and prompt observations offline |
+| `mck benchmark --profile 1.3.0 --check --json` | Compare sixteen scenarios with the pinned release digest |
+| `mck report --profile 1.3.0 --from-benchmark --out scorecard.html` | Standalone HTML scorecard with per-rule fixture results |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | Advertised server contract and SHA-256 fingerprint |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | Changes by JSON Pointer, with exit status 1 for breaking changes |
-| `mck export-schemas --profile 1.2.0 --out-dir schemas` | Fourteen Draft 2020-12 schemas, their SHA-256 index and three versioned bundles |
+| `mck export-schemas --profile 1.3.0 --out-dir schemas` | Sixteen Draft 2020-12 schemas, their SHA-256 index and four versioned bundles |
 
 The full executable name is `mcp-conformance-kit`. Arguments go directly to the child process. If a child needs a verifier option such as `--json`, place the report options first and pass the entire command after `--cmd --`. Exit status 0 means the performed checks passed, 1 means a contract failure or digest mismatch, and 2 means an input, usage or I/O error.
 
@@ -56,6 +57,17 @@ The full executable name is `mcp-conformance-kit`. Arguments go directly to the 
 ```
 
 `reference_extensions_trace()` supplies a complete compliant fixture. Pass a rule ID such as `EXT-010` to obtain its single-fault variant. The trace format and the ten rules are described in the architecture guide. [Architecture](docs/ARCHITECTURE.md#offline-client-extensions)
+
+## Offline resources, subscriptions and prompts
+
+`check-resources` reads the server capabilities from the initialization result and an ordered `events` array. Rules `RES-001` through `RES-010` cover capability declarations, resource listings, pagination, URI templates, read requests and contents, subscriptions and updates, prompt declarations and returned messages. Prompt content can include an embedded resource.
+
+```console
+python -c "from pathlib import Path; from mcp_conformance_kit import canonical_json, reference_resources_trace; Path('resources_trace.json').write_text(canonical_json(reference_resources_trace()), encoding='utf-8')"
+mck check-resources --trace resources_trace.json
+```
+
+The reference session exercises all ten rules. Pass a rule ID to `reference_resources_trace` to isolate one failure. For example, `RES-008` returns an update with no active subscription. The CLI prints a canonical JSON report, or writes it to the path supplied with `--out`.
 
 ## Authorization and tool security
 
@@ -89,7 +101,9 @@ print(result.failures, result.digest)
 
 ## Release gates
 
-The release suite covers the original twelve scenarios and two client-extension matrices. S13 checks seven sampling and elicitation faults. S14 checks three roots faults, including a sibling directory with the same string prefix. Both require zero false positives on the compliant fixture. Concatenate `scenarios` and `extended_scenarios` to reproduce the digest over all fourteen entries. The CLI defaults for `benchmark`, `report` and `export-schemas` preserve the twelve-entry 1.1.0 profile. The release script selects 1.2.0.
+TEX #11 Best-of-2 cross-verification ran each candidate's tests against both implementations in a 2x2 matrix. The hybrid retains Candidate B's URI decoding checks and fixes the reply-field, capability-rejection and read-request gaps identified by Candidate A.
+
+The 1.3.0 suite includes all fourteen previous scenarios. S15 checks eight resource and subscription faults. S16 checks two prompt faults, including a malformed embedded resource. Each fixture must fail exactly its target rule and the compliant trace must produce zero false positives. Concatenate `scenarios` and `extended_scenarios` to reproduce the digest over all sixteen entries. The CLI defaults for `benchmark`, `report` and `export-schemas` select 1.1.0. Both 1.2.0 and 1.3.0 are available by explicit profile, and the release script selects 1.3.0.
 
 To check your own offline HTTP adapter, pass an object implementing `handle(HttpRequest) -> HttpResponse` to `run_http_conformance(app)`. The SSE fixture provides a finite stream of at least three messages for the reconnect check. Use `mck check-http --defect replay_inclusive` to observe a duplicate on reconnect. The stress fixture accepts pending requests up to its configured limit and delivers responses in seeded virtual-time order. Use `mck stress --defect swapped_response_id --json` to inspect the correlation finding. Both commands also accept `--junit`, `--sarif` and `--html`.
 

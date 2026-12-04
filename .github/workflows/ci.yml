@@ -27,9 +27,14 @@ jobs:
       - run: python benchmarks/run_bench.py --check
       - run: python benchmarks/run_suite.py --check
       - run: mck benchmark --check
+      - run: mck benchmark --profile 1.2.0 --check
+      - run: mck benchmark --profile 1.3.0 --check
       - run: mck snapshot-stdio --cmd python -m mcp_conformance_kit.reference_servers --out contract.json
       - run: mck diff-contracts --baseline contract.json --candidate contract.json --fail-on-breaking
       - run: mck export-schemas --out-dir schemas
+      - run: mck export-schemas --profile 1.3.0 --out-dir schemas
+      - run: python -c "from pathlib import Path; from mcp_conformance_kit import canonical_json, reference_resources_trace; Path('resources_trace.json').write_text(canonical_json(reference_resources_trace()), encoding='utf-8')"
+      - run: mck check-resources --trace resources_trace.json
       - run: mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
       - uses: actions/upload-artifact@v4
         if: always()
