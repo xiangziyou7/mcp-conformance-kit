@@ -1,4 +1,4 @@
-# mcp-conformance-kit v1.3.0
+# mcp-conformance-kit v1.4.0
 
 [English](README.md)
 
@@ -11,7 +11,7 @@
 ```console
 python -m pip install .
 mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
-mck benchmark --profile 1.3.0 --check
+mck benchmark --profile 1.4.0 --check
 ```
 
 下面的参考服务端会返回缺少正文的文本块。运行后可在报告中查看失败的工具和规则。
@@ -34,11 +34,12 @@ mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --defect 
 | `mck audit-security --snapshot candidate.json --baseline baseline.json --json` | 检查工具描述、输入约束及相对可信快照的变化 |
 | `mck check-extensions --trace trace.json --out report.json` | 离线核对一次会话的采样、表单征询与根目录访问记录 |
 | `mck check-resources --trace resources_trace.json --out report.json` | 按事件顺序离线检查资源、订阅和提示词交互 |
-| `mck benchmark --profile 1.3.0 --check --json` | 执行十六个发布场景并比对固定摘要 |
-| `mck report --profile 1.3.0 --from-benchmark --out scorecard.html` | 生成按规则显示故障检出结果的单文件 HTML 报告 |
+| `mck check-tasks --trace tasks_trace.json --out report.json` | 离线检查任务生命周期、双向请求与进度通知 |
+| `mck benchmark --profile 1.4.0 --check --json` | 执行十八个发布场景并比对固定摘要 |
+| `mck report --profile 1.4.0 --from-benchmark --out scorecard.html` | 生成按规则显示故障检出结果的单文件 HTML 报告 |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | 保存服务端契约快照和 SHA-256 指纹 |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | 按 JSON Pointer 列出变更，遇破坏性变更返回 1 |
-| `mck export-schemas --profile 1.3.0 --out-dir schemas` | 导出十六个 Draft 2020-12 模式文件、SHA-256 索引和四个版本的发布包 |
+| `mck export-schemas --profile 1.4.0 --out-dir schemas` | 导出十八个 Draft 2020-12 模式文件、SHA-256 索引和五个版本的发布包 |
 
 也可使用完整命令名 `mcp-conformance-kit`。子进程命令按参数数组传递。如果服务端自身需要 `--json` 等同名参数，可先写报告选项，再用 `--cmd --` 引出完整服务端命令。退出码 0 表示已执行检查通过，1 表示契约失败或基准摘要变化，2 表示用法、输入或读写错误。
 
@@ -52,6 +53,17 @@ mck check-resources --trace resources_trace.json
 ```
 
 合规样例覆盖全部十条规则。向 `reference_resources_trace` 传入规则编号可生成单故障样例，例如 `RES-008` 会生成一条没有对应订阅的资源更新通知。
+
+## 离线检查任务与进度
+
+`check-tasks` 读取 UTF-8 JSON 对象，按 `events` 的记录顺序检查 `server_name` 对应的会话。每个事件包含传输方向、非负整数毫秒时间戳 `timestamp_ms` 和 JSON-RPC 消息 `message`。任务 TTL 从创建应答开始计算，值为 JSON null 表示永不过期。
+
+```console
+python -c "from pathlib import Path; from mcp_conformance_kit import canonical_json, reference_tasks_trace; Path('tasks_trace.json').write_bytes(canonical_json(reference_tasks_trace()).encode('ascii'))"
+mck check-tasks --trace tasks_trace.json --out report.json
+```
+
+报告列出各条失败规则首次出现的事件下标、任务数、进度事件数和 SHA-256 摘要。Python 调用 `check_tasks_conformance(trace, strict=True)` 可重现 CLI 结果。省略该参数时，空 TTL、非法 token 声明、查询未知任务时收到畸形应答、创建应答后的请求处理沿用 TEX #24 冻结套件的判定。使用 `TasksConformanceReport.model_validate_json` 读取报告，再调用 `verify_tasks_conformance_report` 校验摘要和判定是否一致。
 
 `check-extensions` 读取一个 UTF-8 JSON 对象。`capabilities` 记录客户端在初始化时声明的能力，`events` 按发生顺序记录已配对的交互与文件访问。将下面的示例保存为 `trace.json`，运行命令表中的检查可得到三条通过记录。省略 `--out` 时，报告写入标准输出。
 
@@ -99,13 +111,13 @@ print(result.failures, result.digest)
 
 TEX #11 的 Best-of-2 2x2 交叉验证用两套候选测试分别检查两份实现。混合实现采用候选 B 的多层 URI 解码检查，并修复候选 A 测出的回复字段、能力拒绝和读取请求校验问题。
 
-1.3.0 的十六个场景包含此前的十四项。S15 检查八个资源与订阅故障，S16 检查两个提示词故障，其中一个位于消息的嵌入资源。每个故障都必须只触发预期规则，合规样例必须零误报。顺序合并 `scenarios` 和 `extended_scenarios` 即可复算摘要。CLI 的 `benchmark`、`report` 与 `export-schemas` 默认使用 1.1.0，可显式选择 1.2.0 或 1.3.0。发布脚本默认验证 1.3.0。
+1.4.0 包含 1.3.0 的十六个场景。S17 检查一个合规任务样例和十个故障样例，每个故障必须恰好触发 `TASK-001` 至 `TASK-010` 中的预期规则。S18 验证正常报告，并检查篡改计数、修改结论后重算摘要这两种情况都能被检出。发布脚本默认验证 1.4.0。CLI 的 `benchmark`、`report` 与 `export-schemas` 默认使用 1.1.0，可用 `--profile` 显式选择后续版本。
 
 自定义内存 HTTP 适配器可实现 `handle(HttpRequest) -> HttpResponse`，然后调用 `run_http_conformance(app)`。续传检查需要初次 GET 提供至少三条事件。使用 `mck check-http --defect replay_inclusive` 可观察重连后重复投递的事件。使用 `mck stress --defect swapped_response_id --json` 可观察响应 ID 与回显不匹配的记录。两个命令都支持 `--junit`、`--sarif` 和 `--html`。
 
 ```console
 python -m pip install pytest ruff mypy
-python -m pytest -q
+python -m pytest -q -W error
 ruff check src tests benchmarks
 ruff format --check src tests benchmarks
 mypy --strict src

@@ -59,6 +59,12 @@ from .schemas import (
 )
 from .security_checks import audit_tool_security, detect_rug_pull
 from .stress import StressConfig, run_stress_suite
+from .tasks_conformance import (
+    TASK_FAULTS,
+    check_tasks_conformance,
+    reference_tasks_trace,
+    verify_tasks_conformance_report,
+)
 from .transcript import audit_transcript
 from .transport import (
     Frame,
@@ -69,7 +75,14 @@ from .transport import (
 
 EXPECTED_SHA256 = "4bb9bea27fe49ce07d775837c73a96cc6ae9a2a006845ad914e8971116f602f5"
 RELEASE_120_SHA256 = "431666331d15ee988ea12d766f0d5d53356917c14bc309840b439888874ea21b"
-RELEASE_SHA256 = "189118f19c2f8ba9702a3f94e7c72729c811542723ff6aab0478aa98945e452e"
+RELEASE_130_SHA256 = "189118f19c2f8ba9702a3f94e7c72729c811542723ff6aab0478aa98945e452e"
+RELEASE_SHA256 = "599f7af8ba06811a7975bd506f5a50a29f440de12b23aba0019e5c15e70ae3e5"
+PROFILE_DIGESTS = {
+    "1.1.0": EXPECTED_SHA256,
+    "1.2.0": RELEASE_120_SHA256,
+    "1.3.0": RELEASE_130_SHA256,
+    "1.4.0": RELEASE_SHA256,
+}
 
 
 class Benchmark(ConformanceModel):
@@ -306,7 +319,7 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
         Scenario(
             name="Breaking-change contract diff & Draft 2020-12 schemas",
             passed=exact
-            and len(index) == (16 if profile == "1.3.0" else 14 if profile == "1.2.0" else 12)
+            and len(index) == {"1.1.0": 12, "1.2.0": 14, "1.3.0": 16, "1.4.0": 18}[profile]
             and [(c.path, c.breaking) for c in diff.changes]
             == [("/tools/color", True), ("/prompts/review", False)],
             evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
@@ -372,7 +385,7 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
     ):
         rows.append(scenario)
         charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
-    if profile in ("1.2.0", "1.3.0"):
+    if profile in ("1.2.0", "1.3.0", "1.4.0"):
         for title, name, extension_rules in (
             (
                 "Sampling and elicitation",
@@ -386,7 +399,7 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
             )
             rows.append(scenario)
             charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
-    if profile == "1.3.0":
+    if profile in ("1.3.0", "1.4.0"):
         for title, name, resource_rules in (
             (
                 "Resources and subscriptions",
@@ -404,4 +417,37 @@ def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
             )
             rows.append(scenario)
             charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
+    if profile == "1.4.0":
+        scenario, counts = _trace_matrix(
+            "S17_tasks_and_progress_conformance",
+            TASK_FAULTS,
+            reference_tasks_trace,
+            lambda trace: check_tasks_conformance(trace, strict=True).suite,
+        )
+        rows.append(scenario)
+        charts["Tasks and progress"] = {rule + " fixture detected": n for rule, n in counts.items()}
+        task_report = check_tasks_conformance(reference_tasks_trace(), strict=True)
+        altered = task_report.model_copy(
+            update={"observed_task_count": task_report.observed_task_count + 1}
+        )
+        inconsistent = task_report.model_copy(update={"passed": False})
+        rehashed = inconsistent.model_copy(
+            update={
+                "report_sha256": sha256_canonical(
+                    inconsistent.model_dump(mode="json", exclude={"report_sha256"})
+                )
+            }
+        )
+        checks = {
+            "clean report verified": verify_tasks_conformance_report(task_report),
+            "altered count rejected": not verify_tasks_conformance_report(altered),
+            "rehashed false verdict rejected": not verify_tasks_conformance_report(rehashed),
+        }
+        rows.append(
+            Scenario(
+                name="S18_tasks_report_integrity",
+                passed=all(checks.values()),
+                evidence=(task_report.report_sha256, *(f"{k}={int(v)}" for k, v in checks.items())),
+            )
+        )
     return Benchmark(scenarios=tuple(rows), charts=charts)

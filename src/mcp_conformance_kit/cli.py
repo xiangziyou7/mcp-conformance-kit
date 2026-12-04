@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from ._benchmark import EXPECTED_SHA256, RELEASE_120_SHA256, RELEASE_SHA256, run_benchmark
+from ._benchmark import PROFILE_DIGESTS, run_benchmark
 from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
 from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
 from .extensions_conformance import run_extensions_conformance
@@ -22,6 +22,7 @@ from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_s
 from .schemas import PROFILES, write_schema_bundle
 from .security_checks import SecurityAuditReport, audit_tool_security, detect_rug_pull
 from .stress import StressConfig, StressReport, run_stress_suite
+from .tasks_conformance import TasksTrace, check_tasks_conformance
 from .transcript import audit_transcript
 from .transport import StdioSubprocessTransport
 
@@ -81,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     http.add_argument("--defect", choices=HTTP_FAULTS)
     auth = commands.add_parser("check-auth")
     auth.add_argument("--server", choices=("compliant", *AUTH_FAULTS), default="compliant")
-    for name in ("check-extensions", "check-resources"):
+    for name in ("check-extensions", "check-resources", "check-tasks"):
         trace_parser = commands.add_parser(name)
         trace_parser.add_argument("--trace", required=True, type=Path)
         trace_parser.add_argument("--out", type=Path)
@@ -162,23 +163,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.action == "export-schemas":
             write_schema_bundle(args.out_dir, profile=args.profile)
             return 0
-        if args.action in ("check-extensions", "check-resources"):
+        if args.action in ("check-extensions", "check-resources", "check-tasks"):
             trace = decode_object(args.trace.read_bytes())
             try:
-                trace_report = (
-                    check_resources_conformance(trace)
-                    if args.action == "check-resources"
-                    else run_extensions_conformance(trace)
-                )
+                if args.action == "check-tasks":
+                    task_report = check_tasks_conformance(
+                        TasksTrace.model_validate(trace), strict=True
+                    )
+                    document = canonical_json(task_report)
+                    passed = task_report.passed
+                else:
+                    trace_report = (
+                        check_resources_conformance(trace)
+                        if args.action == "check-resources"
+                        else run_extensions_conformance(trace)
+                    )
+                    document = canonical_json(trace_report.as_document())
+                    passed = trace_report.failures == 0
             except ValidationError:
                 kind = args.action.removeprefix("check-")
                 raise ValueError(f"Invalid {kind} trace structure") from None
-            document = canonical_json(trace_report.as_document()) + "\n"
+            document += "\n"
             if args.out is None:
                 sys.stdout.write(document)
             else:
                 args.out.write_bytes(document.encode("ascii"))
-            return int(trace_report.failures > 0)
+            return int(not passed)
         if args.action in ("verify-stdio", "check-http", "stress", "check-auth", "audit-security"):
             result: SuiteResult
             if args.action == "check-auth":
@@ -230,11 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for item in benchmark.scenarios:
                     print(f"{'pass' if item.passed else 'fail'} {item.name}")
                 print(f"sha256 {benchmark.digest}")
-            expected = {
-                "1.1.0": EXPECTED_SHA256,
-                "1.2.0": RELEASE_120_SHA256,
-                "1.3.0": RELEASE_SHA256,
-            }[args.profile]
+            expected = PROFILE_DIGESTS[args.profile]
             if args.check and benchmark.digest != expected:
                 print(f"Benchmark drift. Expected {expected}", file=sys.stderr)
                 return 1

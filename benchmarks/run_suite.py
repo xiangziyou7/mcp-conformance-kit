@@ -11,7 +11,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    suite = run_benchmark(profile="1.3.0")
+    suite = run_benchmark(profile="1.4.0")
     summary = canonical_json(suite.summary()) + "\n"
     if args.check:
         expected = Path(__file__).with_name("expected_results.json").read_bytes()

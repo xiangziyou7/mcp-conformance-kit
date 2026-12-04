@@ -12,11 +12,12 @@ from .resources_conformance import ResourcesConformanceReport, ResourcesTrace
 from .schema_diff import ContractDiffReport, ServerContractSnapshot
 from .security_checks import SecurityAuditReport
 from .stress import StressReport
+from .tasks_conformance import TasksConformanceReport, TasksTrace
 from .transport import Frame
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 BUNDLE_NAME = f"artifact-schemas-{KIT_VERSION}.json"
-PROFILES = ("1.1.0", "1.2.0", "1.3.0")
+PROFILES = ("1.1.0", "1.2.0", "1.3.0", "1.4.0")
 
 
 class Scenario(ConformanceModel):
@@ -115,16 +116,22 @@ def export_artifact_schemas(*, profile: str = "1.1.0") -> dict[str, Frame]:
         fields["failures"] = {"type": "integer", "minimum": 0}
         fields["sha256"] = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
     trace_models: list[type[ConformanceModel]] = []
-    if profile in ("1.2.0", "1.3.0"):
+    if profile in PROFILES[1:]:
         trace_models.extend((ExtensionsTrace, ExtensionsConformanceReport))
-    if profile == "1.3.0":
+    if profile in PROFILES[2:]:
         trace_models.extend((ResourcesTrace, ResourcesConformanceReport))
+    if profile == "1.4.0":
+        trace_models.extend((TasksTrace, TasksConformanceReport))
     for trace_model in trace_models:
         filename = trace_model.__name__ + ".schema.json"
         schema = trace_model.model_json_schema()
         if trace_model in (ExtensionsTrace, ResourcesTrace):
             schema["properties"]["capabilities"]["additionalProperties"] = True
-        else:
+        elif trace_model is TasksTrace:
+            schema["$defs"]["TaskTraceEvent"]["properties"]["message"]["additionalProperties"] = (
+                True
+            )
+        elif trace_model in (ExtensionsConformanceReport, ResourcesConformanceReport):
             schema["properties"].update(
                 failures={"type": "integer", "minimum": 0},
                 sha256={"type": "string", "pattern": "^[a-f0-9]{64}$"},

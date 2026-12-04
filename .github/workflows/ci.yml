@@ -20,7 +20,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install .
       - run: python -m pip install pytest ruff mypy
-      - run: python -m pytest -q
+      - name: Verify frozen TEX 24 winner
+        run: python -c "import hashlib, pathlib, sys; data = pathlib.Path('tests/test_tasks_conformance_cand_a.py').read_bytes().replace(b'\r\n', b'\n'); sys.exit(hashlib.sha256(data).hexdigest() != '0b94ea2d85b591af639a35093681b24b1bfbeb9b94c0ba6fd80e3d56f25481ff')"
+      - run: python -m pytest -q -W error
       - run: ruff check src tests benchmarks
       - run: ruff format --check src tests benchmarks
       - run: mypy --strict src
@@ -29,12 +31,17 @@ jobs:
       - run: mck benchmark --check
       - run: mck benchmark --profile 1.2.0 --check
       - run: mck benchmark --profile 1.3.0 --check
+      - run: mck benchmark --profile 1.4.0 --check
       - run: mck snapshot-stdio --cmd python -m mcp_conformance_kit.reference_servers --out contract.json
       - run: mck diff-contracts --baseline contract.json --candidate contract.json --fail-on-breaking
       - run: mck export-schemas --out-dir schemas
       - run: mck export-schemas --profile 1.3.0 --out-dir schemas
+      - run: mck export-schemas --profile 1.4.0 --out-dir schemas
+      - run: git diff --exit-code -- schemas
       - run: python -c "from pathlib import Path; from mcp_conformance_kit import canonical_json, reference_resources_trace; Path('resources_trace.json').write_text(canonical_json(reference_resources_trace()), encoding='utf-8')"
       - run: mck check-resources --trace resources_trace.json
+      - run: python -c "from pathlib import Path; from mcp_conformance_kit import canonical_json, reference_tasks_trace; Path('tasks_trace.json').write_bytes(canonical_json(reference_tasks_trace()).encode('ascii'))"
+      - run: mck check-tasks --trace tasks_trace.json
       - run: mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
       - uses: actions/upload-artifact@v4
         if: always()

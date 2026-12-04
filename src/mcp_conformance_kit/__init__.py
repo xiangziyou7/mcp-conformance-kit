@@ -62,6 +62,17 @@ from .security_checks import (
     detect_rug_pull,
 )
 from .stress import StressConfig, StressReport, run_stress_suite
+from .tasks_conformance import (
+    TASK_FAULTS,
+    TaskRuleCode,
+    TasksConformanceReport,
+    TaskState,
+    TasksTrace,
+    TaskTraceEvent,
+    check_tasks_conformance,
+    reference_tasks_trace,
+    verify_tasks_conformance_report,
+)
 from .transcript import audit_transcript
 from .transport import (
     InMemoryServerTransport,
@@ -74,6 +85,7 @@ __all__ = [
     "AUTH_FAULTS",
     "EXTENSION_FAULTS",
     "RESOURCE_FAULTS",
+    "TASK_FAULTS",
     "AuthConformanceReport",
     "AuthHttpRequest",
     "AuthPolicyConfig",
@@ -104,6 +116,11 @@ __all__ = [
     "StressConfig",
     "StressReport",
     "SuiteResult",
+    "TaskRuleCode",
+    "TaskState",
+    "TaskTraceEvent",
+    "TasksConformanceReport",
+    "TasksTrace",
     "ToolSecurityFinding",
     "ToolSecurityPolicy",
     "TranscriptReplayTransport",
@@ -113,16 +130,19 @@ __all__ = [
     "canonical_json",
     "capture_server_snapshot",
     "check_resources_conformance",
+    "check_tasks_conformance",
     "detect_rug_pull",
     "diff_server_snapshots",
     "export_artifact_schemas",
     "reference_extensions_trace",
     "reference_resources_trace",
+    "reference_tasks_trace",
     "run_auth_conformance",
     "run_extensions_conformance",
     "run_http_conformance",
     "run_stress_suite",
     "sha256_canonical",
     "verify",
+    "verify_tasks_conformance_report",
     "write_schema_bundle",
 ]

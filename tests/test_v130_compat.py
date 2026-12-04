@@ -14,7 +14,7 @@ from mcp_conformance_kit import (
     reference_resources_trace,
     write_schema_bundle,
 )
-from mcp_conformance_kit._benchmark import EXPECTED_SHA256, RELEASE_120_SHA256, RELEASE_SHA256
+from mcp_conformance_kit._benchmark import EXPECTED_SHA256, RELEASE_120_SHA256, RELEASE_130_SHA256
 from mcp_conformance_kit.cli import main
 
 
@@ -33,7 +33,8 @@ def test_schema_bundle_preserves_published_bytes(tmp_path):
     }
     repo = Path(__file__).resolve().parents[1] / "schemas"
     index = write_schema_bundle(tmp_path, profile="1.3.0")
-    assert json.loads((repo / "index.json").read_bytes()) == index
+    published_index = json.loads((repo / "index.json").read_bytes())
+    assert {name: published_index[name] for name in index} == index
     for name, digest in index.items():
         assert hashlib.sha256((repo / name).read_bytes()).hexdigest() == digest
     for version, digest in frozen.items():
@@ -143,7 +144,7 @@ def test_check_resources_cli_invalid_input(tmp_path, capsys):
     [
         ("1.1.0", 12, EXPECTED_SHA256),
         ("1.2.0", 14, RELEASE_120_SHA256),
-        ("1.3.0", 16, RELEASE_SHA256),
+        ("1.3.0", 16, RELEASE_130_SHA256),
     ],
 )
 def test_pinned_benchmark_profiles(profile, count, digest, capsys):

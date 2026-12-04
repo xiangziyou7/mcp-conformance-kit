@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.0]
+
+- Added `mck check-tasks` and Python trace, fixture and report APIs for ten offline MCP task rules. The checker correlates bidirectional requests, tracks progress high-water marks and checks terminal states, cancellation, pagination and creation-time TTLs.
+- Added task trace and report schemas to the eighteen-document 1.4.0 bundle. The release benchmark and HTML scorecard now cover all ten isolated task faults. The benchmark also exercises report digest and verdict verification.
+- CI verifies the frozen TEX #24 winner's LF-normalized SHA-256 and runs the CLI against a reference task session. The 1.1.0 through 1.3.0 benchmark digests and 1.0.0 through 1.3.0 schema bundle bytes are preserved.
+
 ## [1.3.0]
 
 - Added `mck check-resources --trace resources_trace.json [--out report.json]` and the Python trace, verifier and reference fixtures. Ten offline rules (`RES-001` through `RES-010`) cover resources, subscriptions, prompts and embedded content.

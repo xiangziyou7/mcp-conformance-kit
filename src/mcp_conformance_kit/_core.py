@@ -10,7 +10,7 @@ from typing import Any, NoReturn
 
 from pydantic import BaseModel, ConfigDict
 
-KIT_VERSION = "1.3.0"
+KIT_VERSION = "1.4.0"
 
 
 class ConformanceModel(BaseModel):
