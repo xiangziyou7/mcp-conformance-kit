@@ -1,4 +1,4 @@
-# Verification profile for v1.1.0
+# Verification profile for v1.2.0
 
 ## Session ownership
 
@@ -128,7 +128,28 @@ The default `ToolSecurityPolicy` allows 2,000 description characters and 15 cons
 
 ## v1.x compatibility
 
-The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes v0.1.0, v0.2.0 and v1.0.0 initialization records. The benchmark JSON keeps the first six scenarios in their original array and appends extensions in order. Its SHA-256 covers canonical JSON with one `scenarios` array containing all twelve entries. The release pins the digest, schema bytes and named rule identifiers. New release profiles can add rules and versioned schema bundles. Consumers can select an exact release for repeatable comparisons.
+The public serial transports, findings, contract fingerprints and exit codes retain the v0.x wire formats. Exact active replay recognizes v0.1.0, v0.2.0, v1.0.0 and v1.1.0 initialization records. The benchmark keeps the first six scenarios in their original array. Its SHA-256 covers canonical JSON with one `scenarios` array containing all entries in order. The 1.1.0 profile retains twelve entries and its original digest. The release script runs the fourteen-entry 1.2.0 profile.
+
+For the new schema bundle use `export_artifact_schemas(profile="1.2.0")` or `write_schema_bundle(directory, profile="1.2.0")`. This adds `ExtensionsTrace.schema.json` and `ExtensionsConformanceReport.schema.json`. The default export still produces the 1.1.0 index. The versioned bundles can coexist in the same directory.
+
+## Offline client extensions
+
+`run_extensions_conformance` accepts one normalized trace. Copy `initialize.params.capabilities` from the client into `capabilities`. Pair each captured server request with its client reply and record the method, request `params` and successful reply `result` in an event. A JSON-RPC failure uses `error` with an integer code and string message. Capability and request checks also run for failed calls. A missing successful result produces a finding. The notification event carries just its method. The collector supplies `file/access` events at the point of tool or resource access, with `source`, `operation` and `uri`. Event order determines which root list applies.
+
+| Rule | Evidence checked |
+| --- | --- |
+| EXT-001 | A sampling request requires the client's sampling capability object. |
+| EXT-002 | The request has user or assistant messages with text, image or audio content, a positive integer token limit and finite priorities from zero through one. |
+| EXT-003 | A successful result has a role, content and model. The optional stop reason accepts protocol and provider-defined strings. If the collector observed token-limit truncation, set the event's `truncated` field to true. The corresponding stop reason must be `maxTokens`. |
+| EXT-004 | A form request requires the client's elicitation capability object. |
+| EXT-005 | The requested object declares flat primitive properties, valid required names and type-compatible enums. Supported field constraints include numeric bounds and string lengths. String formats act as annotations. |
+| EXT-006 | Accepted content satisfies the declared fields, constraints and required list. Declined and cancelled replies omit the content field entirely. An invalid form makes comparison of accepted values inconclusive. |
+| EXT-007 | An English-language review heuristic checks the message, field names, titles and descriptions for secret requests. A prompt such as `Use a redacted value.` explicitly instructs the user how to respond safely. |
+| EXT-008 | Listing needs the roots capability. A change notification additionally needs literal `listChanged: true`. |
+| EXT-009 | Each root is an absolute file URI. Validation checks the authority, escapes and decoded path, rejects traversal and ambiguous separators, and compares normalized segment tuples for duplicates. |
+| EXT-010 | Each file observation shares the authority and complete leading path segments of a declared root. The root itself is included. A fresh list replaces the previous one atomically. A change notification invalidates the old list until a new one arrives. |
+
+The checker compares URI paths lexically and performs no filesystem I/O. Host names are case-insensitive, `localhost` denotes the local authority, and drive letters normalize to uppercase. Other path segments are case-sensitive. The evidence covers the supplied events. A collector that needs to establish physical containment across symbolic links must record resolved targets. Findings identify the event by JSON Pointer and omit captured values. The report SHA-256 covers the canonical findings object. The exported JSON also contains the failure count.
 
 ## Specifications
 
@@ -137,3 +158,6 @@ The public serial transports, findings, contract fingerprints and exit codes ret
 - [MCP tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
 - [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 - [OASIS SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+- [MCP sampling](https://modelcontextprotocol.io/specification/2025-06-18/client/sampling)
+- [MCP elicitation](https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation)
+- [MCP roots](https://modelcontextprotocol.io/specification/2025-06-18/client/roots)

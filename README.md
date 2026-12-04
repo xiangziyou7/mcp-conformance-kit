@@ -1,4 +1,4 @@
-# mcp-conformance-kit v1.1.0
+# mcp-conformance-kit v1.2.0
 
 [简体中文](README.zh-CN.md)
 
@@ -11,7 +11,7 @@ Python 3.11+ · Apache-2.0 · Pydantic v2 · No MCP SDK, HTTP client, or externa
 ```console
 python -m pip install .
 mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
-mck benchmark --check
+mck benchmark --profile 1.2.0 --check
 ```
 
 To see a failing contract, run the same verifier with the fixture below. The report identifies the missing text field in a tool result.
@@ -32,13 +32,30 @@ The active suite **executes advertised tools**. Use a local test server with dis
 | `mck stress --seed 7 --requests 64 --max-in-flight 8 --json` | Typed ID correlation, queue admission and virtual latency percentiles |
 | `mck check-auth --server compliant --json` | Eight offline OAuth authorization checks |
 | `mck audit-security --snapshot candidate.json --baseline baseline.json --json` | Static tool security findings and changes since a trusted snapshot |
-| `mck benchmark --check --json` | Twelve release scenarios and comparison with the pinned digest |
-| `mck report --from-benchmark --out scorecard.html` | Standalone HTML benchmark scorecard |
+| `mck check-extensions --trace trace.json --out report.json` | Sampling, form elicitation and roots findings for one captured session |
+| `mck benchmark --profile 1.2.0 --check --json` | Fourteen scenarios compared with the pinned release digest |
+| `mck report --profile 1.2.0 --from-benchmark --out scorecard.html` | Standalone HTML scorecard including both extension matrices |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | Advertised server contract and SHA-256 fingerprint |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | Changes by JSON Pointer, with exit status 1 for breaking changes |
-| `mck export-schemas --out-dir schemas` | Twelve Draft 2020-12 schemas, their SHA-256 index and both versioned bundles |
+| `mck export-schemas --profile 1.2.0 --out-dir schemas` | Fourteen Draft 2020-12 schemas, their SHA-256 index and three versioned bundles |
 
 The full executable name is `mcp-conformance-kit`. Arguments go directly to the child process. If a child needs a verifier option such as `--json`, place the report options first and pass the entire command after `--cmd --`. Exit status 0 means the performed checks passed, 1 means a contract failure or digest mismatch, and 2 means an input, usage or I/O error.
+
+## Offline client extensions
+
+`check-extensions` reads one UTF-8 JSON object containing the client's advertised capabilities and ordered observations. For example, save this as `trace.json` and run the command in the table. The two events produce three passing checks. Omit `--out` to print canonical JSON.
+
+```json
+{
+  "capabilities": {"roots": {}},
+  "events": [
+    {"method": "roots/list", "result": {"roots": [{"uri": "file:///workspace/app"}]}},
+    {"method": "file/access", "source": "tool", "operation": "read", "uri": "file:///workspace/app/data"}
+  ]
+}
+```
+
+`reference_extensions_trace()` supplies a complete compliant fixture. Pass a rule ID such as `EXT-010` to obtain its single-fault variant. The trace format and the ten rules are described in the architecture guide. [Architecture](docs/ARCHITECTURE.md#offline-client-extensions)
 
 ## Authorization and tool security
 
@@ -72,7 +89,7 @@ print(result.failures, result.digest)
 
 ## Release gates
 
-The benchmark compares in-memory and stdio results, checks pagination, replays a session and validates report serialization. Six extended scenarios cover resources and prompts, contract changes and schemas, HTTP session and event replay, concurrent echo calls, OAuth authorization and tool security. The original 20-fault matrix is followed by eight targeted authorization faults and six security fixtures. Concatenate `scenarios` and `extended_scenarios` to reproduce the pinned digest over all twelve entries.
+The release suite covers the original twelve scenarios and two client-extension matrices. S13 checks seven sampling and elicitation faults. S14 checks three roots faults, including a sibling directory with the same string prefix. Both require zero false positives on the compliant fixture. Concatenate `scenarios` and `extended_scenarios` to reproduce the digest over all fourteen entries. The CLI defaults for `benchmark`, `report` and `export-schemas` preserve the twelve-entry 1.1.0 profile. The release script selects 1.2.0.
 
 To check your own offline HTTP adapter, pass an object implementing `handle(HttpRequest) -> HttpResponse` to `run_http_conformance(app)`. The SSE fixture provides a finite stream of at least three messages for the reconnect check. Use `mck check-http --defect replay_inclusive` to observe a duplicate on reconnect. The stress fixture accepts pending requests up to its configured limit and delivers responses in seeded virtual-time order. Use `mck stress --defect swapped_response_id --json` to inspect the correlation finding. Both commands also accept `--junit`, `--sarif` and `--html`.
 

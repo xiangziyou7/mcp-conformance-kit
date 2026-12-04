@@ -43,7 +43,7 @@ def render_junit_xml(result: SuiteResult) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def render_sarif_json(result: SuiteResult) -> str:
+def render_sarif_json(result: SuiteResult, *, kit_version: str = KIT_VERSION) -> str:
     rules = sorted({row.rule for row in result.findings})
     levels = {
         CheckSeverity.REQUIRED: "error",
@@ -68,6 +68,8 @@ def render_sarif_json(result: SuiteResult) -> str:
             module = "auth_conformance"
         elif row.rule.startswith("SEC-"):
             module = "security_checks"
+        elif row.rule.startswith("EXT-"):
+            module = "extensions_conformance"
         elif row.rule.startswith("HTTP-"):
             module = "http_conformance"
         elif row.rule.startswith("STRESS-"):
@@ -96,7 +98,7 @@ def render_sarif_json(result: SuiteResult) -> str:
                     "tool": {
                         "driver": {
                             "name": "mcp-conformance-kit",
-                            "version": KIT_VERSION,
+                            "version": kit_version,
                             "rules": [{"id": rule} for rule in rules],
                         }
                     },
@@ -131,6 +133,7 @@ def render_html_scorecard(
     *,
     benchmark_digest: str | None = None,
     charts: Mapping[str, Mapping[str, int]] | None = None,
+    kit_version: str = KIT_VERSION,
 ) -> str:
     counts = Counter(row.status for row in result.findings)
     label = "Benchmark" if benchmark_digest is not None else "Result"
@@ -170,7 +173,7 @@ def render_html_scorecard(
         "<style>body{font:16px system-ui;max-width:72rem;margin:2rem auto;padding:1rem}"
         "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #aaa;"
         "text-align:left;padding:.4rem}code,td{overflow-wrap:anywhere}</style><main>"
-        f"<h1>MCP conformance {KIT_VERSION}</h1><p>{counts[CheckStatus.PASS]} passed, "
+        f"<h1>MCP conformance {escape(kit_version)}</h1><p>{counts[CheckStatus.PASS]} passed, "
         f"{result.failures} failed, {counts[CheckStatus.SKIP]} skipped</p>"
         '<svg viewBox="0 0 600 18" width="100%" height="18" role="img" aria-label="Check outcomes">'
         + "".join(segments)

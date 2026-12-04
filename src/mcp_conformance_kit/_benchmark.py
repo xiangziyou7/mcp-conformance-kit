@@ -20,6 +20,11 @@ from ._core import (
     sha256_canonical,
 )
 from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
+from .extensions_conformance import (
+    EXTENSION_FAULTS,
+    reference_extensions_trace,
+    run_extensions_conformance,
+)
 from .http_conformance import ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
 from .reference_servers import (
@@ -56,6 +61,7 @@ from .transport import (
 )
 
 EXPECTED_SHA256 = "4bb9bea27fe49ce07d775837c73a96cc6ae9a2a006845ad914e8971116f602f5"
+RELEASE_SHA256 = "431666331d15ee988ea12d766f0d5d53356917c14bc309840b439888874ea21b"
 
 
 class Benchmark(ConformanceModel):
@@ -148,7 +154,27 @@ def _security_matrix(baseline: ServerContractSnapshot) -> tuple[Scenario, dict[s
     ), matrix
 
 
-def run_benchmark() -> Benchmark:
+def _extension_matrix(name: str, rules: tuple[str, ...]) -> tuple[Scenario, dict[str, int]]:
+    baseline = run_extensions_conformance(reference_extensions_trace())
+    covered = {row.rule for row in baseline.findings if row.status == CheckStatus.PASS}
+    matrix = {}
+    for rule in rules:
+        report = run_extensions_conformance(reference_extensions_trace(rule))
+        failed = [row.rule for row in report.findings if row.status == CheckStatus.FAIL]
+        matrix[rule] = int(failed == [rule])
+    return Scenario(
+        name=name,
+        passed=baseline.failures == 0 and covered.issuperset(rules) and all(matrix.values()),
+        evidence=(
+            f"detected={sum(matrix.values())}/{len(matrix)}",
+            f"false_positives={baseline.failures}",
+            baseline.digest,
+            *matrix,
+        ),
+    ), matrix
+
+
+def run_benchmark(*, profile: str = "1.1.0") -> Benchmark:
     server = CompliantReferenceServer()
     rows = []
     trace: list[str] = []
@@ -211,8 +237,8 @@ def run_benchmark() -> Benchmark:
     sample = verify(InMemoryServerTransport(FaultyReferenceServer("malformed-content")))
     junit, sarif, html = (
         render_junit_xml(sample),
-        render_sarif_json(sample),
-        render_html_scorecard(sample),
+        render_sarif_json(sample, kit_version=profile),
+        render_html_scorecard(sample, kit_version=profile),
     )
     xml = ET.fromstring(junit)
     report = json.loads(sarif)
@@ -240,17 +266,19 @@ def run_benchmark() -> Benchmark:
             evidence=(f"detected={len(detected)}/15", *detected[10:]),
         )
     )
-    baseline = capture_server_snapshot(InMemoryServerTransport(CompliantReferenceServer()))
-    changed = CompliantReferenceServer()
+    baseline = capture_server_snapshot(
+        InMemoryServerTransport(CompliantReferenceServer(version=profile))
+    )
+    changed = CompliantReferenceServer(version=profile)
     changed.collections["tools"].pop()
     changed.collections["prompts"].append({"name": "review"})
     candidate = capture_server_snapshot(InMemoryServerTransport(changed))
     diff = diff_server_snapshots(baseline, candidate)
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
-        index = write_schema_bundle(directory)
+        index = write_schema_bundle(directory, profile=profile)
         manifest = (directory / "index.json").read_bytes()
-        schemas = export_artifact_schemas()
+        schemas = export_artifact_schemas(profile=profile)
         exact = manifest == (canonical_json(index) + "\n").encode("ascii") and all(
             hashlib.sha256((directory / name).read_bytes()).hexdigest() == index[name]
             and json.loads((directory / name).read_bytes()) == schema
@@ -261,7 +289,7 @@ def run_benchmark() -> Benchmark:
         Scenario(
             name="Breaking-change contract diff & Draft 2020-12 schemas",
             passed=exact
-            and len(index) == 12
+            and len(index) == (14 if profile == "1.2.0" else 12)
             and [(c.path, c.breaking) for c in diff.changes]
             == [("/tools/color", True), ("/prompts/review", False)],
             evidence=(sha256_canonical(diff), hashlib.sha256(manifest).hexdigest()),
@@ -327,4 +355,16 @@ def run_benchmark() -> Benchmark:
     ):
         rows.append(scenario)
         charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
+    if profile == "1.2.0":
+        for title, name, extension_rules in (
+            (
+                "Sampling and elicitation",
+                "S13_sampling_and_elicitation_conformance",
+                EXTENSION_FAULTS[:7],
+            ),
+            ("Roots", "S14_roots_capability_and_prefix_boundary", EXTENSION_FAULTS[7:]),
+        ):
+            scenario, counts = _extension_matrix(name, extension_rules)
+            rows.append(scenario)
+            charts[title] = {rule + " fixture detected": count for rule, count in counts.items()}
     return Benchmark(scenarios=tuple(rows), charts=charts)

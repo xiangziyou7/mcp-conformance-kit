@@ -1,4 +1,4 @@
-# mcp-conformance-kit v1.1.0
+# mcp-conformance-kit v1.2.0
 
 [English](README.md)
 
@@ -11,7 +11,7 @@
 ```console
 python -m pip install .
 mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --junit junit.xml --sarif findings.sarif --html scorecard.html
-mck benchmark --check
+mck benchmark --profile 1.2.0 --check
 ```
 
 下面的参考服务端会返回缺少正文的文本块。运行后可在报告中查看失败的工具和规则。
@@ -32,15 +32,30 @@ mck verify-stdio --cmd python -m mcp_conformance_kit.reference_servers --defect 
 | `mck stress --seed 7 --requests 64 --max-in-flight 8 --json` | 检查并发请求与响应的对应关系、背压和虚拟延迟分位数 |
 | `mck check-auth --server compliant --json` | 在内存中执行八条 OAuth 授权检查 |
 | `mck audit-security --snapshot candidate.json --baseline baseline.json --json` | 检查工具描述、输入约束及相对可信快照的变化 |
-| `mck benchmark --check --json` | 执行十二组发布基准并比对固定摘要 |
-| `mck report --from-benchmark --out scorecard.html` | 生成包含内嵌 SVG 的单文件基准报告 |
+| `mck check-extensions --trace trace.json --out report.json` | 离线核对一次会话的采样、表单征询与根目录访问记录 |
+| `mck benchmark --profile 1.2.0 --check --json` | 执行十四组发布基准并比对固定摘要 |
+| `mck report --profile 1.2.0 --from-benchmark --out scorecard.html` | 生成含两组扩展故障检出结果的单文件 HTML 报告 |
 | `mck snapshot-stdio --cmd PROGRAM ARG... --out baseline.json` | 保存服务端契约快照和 SHA-256 指纹 |
 | `mck diff-contracts --baseline baseline.json --candidate candidate.json --fail-on-breaking --json` | 按 JSON Pointer 列出变更，遇破坏性变更返回 1 |
-| `mck export-schemas --out-dir schemas` | 导出十二个 Draft 2020-12 模式文件、SHA-256 索引和两个版本的发布包 |
+| `mck export-schemas --profile 1.2.0 --out-dir schemas` | 导出十四个 Draft 2020-12 模式文件、SHA-256 索引和三个版本的发布包 |
 
 也可使用完整命令名 `mcp-conformance-kit`。子进程命令按参数数组传递。如果服务端自身需要 `--json` 等同名参数，可先写报告选项，再用 `--cmd --` 引出完整服务端命令。退出码 0 表示已执行检查通过，1 表示契约失败或基准摘要变化，2 表示用法、输入或读写错误。
 
 ## 转录格式与 Python 接口
+
+`check-extensions` 读取一个 UTF-8 JSON 对象。`capabilities` 记录客户端在初始化时声明的能力，`events` 按发生顺序记录已配对的交互与文件访问。将下面的示例保存为 `trace.json`，运行命令表中的检查可得到三条通过记录。省略 `--out` 时，报告写入标准输出。
+
+```json
+{
+  "capabilities": {"roots": {}},
+  "events": [
+    {"method": "roots/list", "result": {"roots": [{"uri": "file:///workspace/app"}]}},
+    {"method": "file/access", "source": "tool", "operation": "read", "uri": "file:///workspace/app/data"}
+  ]
+}
+```
+
+Python 接口 `reference_extensions_trace()` 提供完整的合规样例。传入规则编号可生成对应故障，例如 `EXT-010` 会将访问目标改成名称前缀相同的相邻目录。事件字段与规则定义见[架构说明](docs/ARCHITECTURE.md#offline-client-extensions)。
 
 升级前后分别用 `snapshot-stdio` 启动新会话并保存快照，再用 `diff-contracts` 比较。采集只需初始化并读取清单。比较覆盖工具输入限制、输出保证、资源、提示词参数与能力声明。省略 `--fail-on-breaking` 可仅查看变更。
 
@@ -72,7 +87,7 @@ print(result.failures, result.digest)
 
 ## 发布验收
 
-十二组基准覆盖内存与 stdio 会话、分页、转录回放、报告序列化、资源与提示词、契约比较、模式文件、HTTP/SSE、并发调度、OAuth 授权和工具安全。原矩阵包含二十个参考故障。新增矩阵逐项检验八个授权故障和六个安全样例。基准 JSON 的 `scenarios` 和 `extended_scenarios` 各含六项，按顺序合并可复算全部场景的摘要。
+发布基准保留原有十二个场景。S13 检查七个采样与表单征询故障，S14 检查三个根目录故障，两组均要求合规样例零误报。顺序合并 JSON 中的 `scenarios` 与 `extended_scenarios` 可复算十四项的摘要。CLI 的 `benchmark`、`report` 与 `export-schemas` 默认保留 1.1.0 的十二项输出，发布脚本默认验证 1.2.0。
 
 自定义内存 HTTP 适配器可实现 `handle(HttpRequest) -> HttpResponse`，然后调用 `run_http_conformance(app)`。续传检查需要初次 GET 提供至少三条事件。使用 `mck check-http --defect replay_inclusive` 可观察重连后重复投递的事件。使用 `mck stress --defect swapped_response_id --json` 可观察响应 ID 与回显不匹配的记录。两个命令都支持 `--junit`、`--sarif` 和 `--html`。
 

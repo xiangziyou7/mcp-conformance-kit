@@ -7,15 +7,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ._benchmark import EXPECTED_SHA256, run_benchmark
+from pydantic import ValidationError
+
+from ._benchmark import EXPECTED_SHA256, RELEASE_SHA256, run_benchmark
 from ._core import CheckStatus, SuiteResult, canonical_json, decode_object
 from .auth_conformance import AUTH_FAULTS, ReferenceAuthMcpServer, run_auth_conformance
+from .extensions_conformance import run_extensions_conformance
 from .http_conformance import HTTP_FAULTS, ReferenceHttpMcpServer, run_http_conformance
 from .protocol_checks import verify
 from .reference_servers import STRESS_FAULTS, ReferenceServer
 from .reporters import render_html_scorecard, render_junit_xml, render_sarif_json
 from .schema_diff import ServerContractSnapshot, capture_server_snapshot, diff_server_snapshots
-from .schemas import write_schema_bundle
+from .schemas import PROFILES, write_schema_bundle
 from .security_checks import SecurityAuditReport, audit_tool_security, detect_rug_pull
 from .stress import StressConfig, StressReport, run_stress_suite
 from .transcript import audit_transcript
@@ -77,6 +80,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     http.add_argument("--defect", choices=HTTP_FAULTS)
     auth = commands.add_parser("check-auth")
     auth.add_argument("--server", choices=("compliant", *AUTH_FAULTS), default="compliant")
+    extensions = commands.add_parser("check-extensions")
+    extensions.add_argument("--trace", required=True, type=Path)
+    extensions.add_argument("--out", type=Path)
     security = commands.add_parser("audit-security")
     security.add_argument("--snapshot", required=True, type=Path)
     security.add_argument("--baseline", type=Path)
@@ -110,6 +116,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     diff.add_argument("--json", action="store_true")
     export = commands.add_parser("export-schemas")
     export.add_argument("--out-dir", required=True, type=Path)
+    for subcommand in (export, bench, report):
+        subcommand.add_argument("--profile", choices=PROFILES, default="1.1.0")
 
     command: list[str] = []
     if tokens and tokens[0] in ("verify-stdio", "snapshot-stdio") and "--cmd" in tokens:
@@ -150,8 +158,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{len(changes.changes)} changes")
             return int(args.fail_on_breaking and changes.has_breaking)
         if args.action == "export-schemas":
-            write_schema_bundle(args.out_dir)
+            write_schema_bundle(args.out_dir, profile=args.profile)
             return 0
+        if args.action == "check-extensions":
+            try:
+                extension_report = run_extensions_conformance(
+                    decode_object(args.trace.read_bytes())
+                )
+            except ValidationError:
+                raise ValueError("Invalid extensions trace structure") from None
+            document = canonical_json(extension_report.as_document()) + "\n"
+            if args.out is None:
+                sys.stdout.write(document)
+            else:
+                args.out.write_bytes(document.encode("ascii"))
+            return int(extension_report.failures > 0)
         if args.action in ("verify-stdio", "check-http", "stress", "check-auth", "audit-security"):
             result: SuiteResult
             if args.action == "check-auth":
@@ -190,7 +211,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = audit_transcript(args.input)
             _show(result, args.json)
             return int(result.failures > 0)
-        benchmark = run_benchmark()
+        benchmark = run_benchmark(profile=args.profile)
         if args.action == "report":
             page = render_html_scorecard(
                 benchmark.scorecard(), benchmark_digest=benchmark.digest, charts=benchmark.charts
@@ -203,8 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for item in benchmark.scenarios:
                     print(f"{'pass' if item.passed else 'fail'} {item.name}")
                 print(f"sha256 {benchmark.digest}")
-            if args.check and benchmark.digest != EXPECTED_SHA256:
-                print(f"Benchmark drift. Expected {EXPECTED_SHA256}", file=sys.stderr)
+            expected = RELEASE_SHA256 if args.profile == "1.2.0" else EXPECTED_SHA256
+            if args.check and benchmark.digest != expected:
+                print(f"Benchmark drift. Expected {expected}", file=sys.stderr)
                 return 1
         return int(not benchmark.passed)
     except (OSError, ValueError, RecursionError) as exc:

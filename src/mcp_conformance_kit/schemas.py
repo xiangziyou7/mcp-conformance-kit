@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ._core import KIT_VERSION, ConformanceFinding, ConformanceModel, SuiteResult, canonical_json
 from .auth_conformance import AuthConformanceReport
+from .extensions_conformance import ExtensionsConformanceReport, ExtensionsTrace
 from .schema_diff import ContractDiffReport, ServerContractSnapshot
 from .security_checks import SecurityAuditReport
 from .stress import StressReport
@@ -14,6 +15,7 @@ from .transport import Frame
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 BUNDLE_NAME = f"artifact-schemas-{KIT_VERSION}.json"
+PROFILES = ("1.1.0", "1.2.0")
 
 
 class Scenario(ConformanceModel):
@@ -60,7 +62,9 @@ def _sarif() -> Frame:
     )
 
 
-def export_artifact_schemas() -> dict[str, Frame]:
+def export_artifact_schemas(*, profile: str = "1.1.0") -> dict[str, Frame]:
+    if profile not in PROFILES:
+        raise ValueError("Unknown schema profile")
     schemas = {}
     for model in (
         SuiteResult,
@@ -109,25 +113,47 @@ def export_artifact_schemas() -> dict[str, Frame]:
         fields = schemas[name + ".schema.json"]["properties"]
         fields["failures"] = {"type": "integer", "minimum": 0}
         fields["sha256"] = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    if profile == "1.2.0":
+        for extension_model in (ExtensionsTrace, ExtensionsConformanceReport):
+            filename = extension_model.__name__ + ".schema.json"
+            extension_schema = extension_model.model_json_schema()
+            if extension_model is ExtensionsTrace:
+                extension_schema["properties"]["capabilities"]["additionalProperties"] = True
+            else:
+                extension_schema["properties"].update(
+                    failures={"type": "integer", "minimum": 0},
+                    sha256={"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                )
+                extension_schema["required"].extend(("failures", "sha256"))
+            schemas[filename] = {"$schema": DIALECT, "$id": filename, **extension_schema}
     return schemas
 
 
-def write_schema_bundle(out_dir: str | Path) -> dict[str, str]:
+def write_schema_bundle(out_dir: str | Path, *, profile: str = "1.1.0") -> dict[str, str]:
+    schemas = export_artifact_schemas(profile=profile)
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     index = {}
-    schemas = export_artifact_schemas()
     for name, document in schemas.items():
         data = (canonical_json(document) + "\n").encode("ascii")
         (directory / name).write_bytes(data)
         index[name] = hashlib.sha256(data).hexdigest()
     (directory / "index.json").write_bytes((canonical_json(index) + "\n").encode("ascii"))
-    (directory / BUNDLE_NAME).write_bytes((canonical_json(schemas) + "\n").encode("ascii"))
+    if profile == "1.2.0":
+        (directory / BUNDLE_NAME).write_bytes((canonical_json(schemas) + "\n").encode("ascii"))
+    previous = {
+        k: v
+        for k, v in schemas.items()
+        if k not in ("ExtensionsTrace.schema.json", "ExtensionsConformanceReport.schema.json")
+    }
+    (directory / "artifact-schemas-1.1.0.json").write_bytes(
+        (canonical_json(previous) + "\n").encode("ascii")
+    )
     legacy = directory / "artifact-schemas-1.0.0.json"
     if not legacy.exists():
         original = {
             k: v
-            for k, v in schemas.items()
+            for k, v in previous.items()
             if k not in ("AuthConformanceReport.schema.json", "SecurityAuditReport.schema.json")
         }
         legacy.write_bytes((canonical_json(original) + "\n").encode("ascii"))

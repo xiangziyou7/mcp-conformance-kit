@@ -69,7 +69,8 @@ def _error(identifier: Any, code: int, message: str) -> Frame:
 
 
 class CompliantReferenceServer:
-    def __init__(self) -> None:
+    def __init__(self, *, version: str = KIT_VERSION) -> None:
+        self.version = version
         self.initialized = False
         self.ready = False
         self.collections: dict[str, list[Frame]] = {
@@ -111,7 +112,7 @@ class CompliantReferenceServer:
             self.initialized = True
             result = {
                 "protocolVersion": proposed if proposed in VERSIONS else VERSION,
-                "serverInfo": {"name": "reference", "version": KIT_VERSION},
+                "serverInfo": {"name": "reference", "version": self.version},
                 "capabilities": {k: {} for k in self.collections},
             }
         elif method == "ping":

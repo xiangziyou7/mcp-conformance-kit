@@ -21,6 +21,13 @@ from .auth_conformance import (
     ReferenceAuthMcpServer,
     run_auth_conformance,
 )
+from .extensions_conformance import (
+    EXTENSION_FAULTS,
+    ExtensionsConformanceReport,
+    ExtensionsTrace,
+    reference_extensions_trace,
+    run_extensions_conformance,
+)
 from .http_conformance import (
     ConformanceReport,
     HttpRequest,
@@ -56,6 +63,7 @@ from .transport import (
 
 __all__ = [
     "AUTH_FAULTS",
+    "EXTENSION_FAULTS",
     "AuthConformanceReport",
     "AuthHttpRequest",
     "AuthPolicyConfig",
@@ -65,6 +73,8 @@ __all__ = [
     "ConformanceModel",
     "ConformanceReport",
     "ContractDiffReport",
+    "ExtensionsConformanceReport",
+    "ExtensionsTrace",
     "HttpRequest",
     "HttpResponse",
     "InMemoryAuthApp",
@@ -91,7 +101,9 @@ __all__ = [
     "detect_rug_pull",
     "diff_server_snapshots",
     "export_artifact_schemas",
+    "reference_extensions_trace",
     "run_auth_conformance",
+    "run_extensions_conformance",
     "run_http_conformance",
     "run_stress_suite",
     "sha256_canonical",
